@@ -1335,6 +1335,58 @@ function _pcConsLucroHTML(r0) {
       : '<div class="small text-muted mt-2">Nada marcado: o lucro do cenário conservador fica no alvo de cada canal.</div>'}`;
 }
 
+// Faturamento para pagar as contas, por loja, com os preços e custos de HOJE (realizado dos
+// meses fechados): margem de contribuição = 1 − tudo que varia com a venda (CMV, imposto,
+// cartão, comissão, variável, app, motoboy). Fixo = o lançado na loja. Compromissos da empresa
+// divididos pelo faturamento médio de cada loja (mesma regra do lucro mínimo).
+const _PC_CONS_VARIAVEIS = ['cmv', 'imposto_venda', 'taxa_cartao', 'antecipacao_cartao', 'comissao_venda', 'variavel',
+  'delivery_comissao', 'delivery_entrega', 'delivery_campanha'];
+function _pcConsEquilibrio() {
+  const cp = _pcConsCompromissos();
+  const lojas = _PC_CANAIS.map(canal => {
+    const r = _pcDespResumo(canal), f = _pcConsFat(canal);
+    if (!r.n || !f) return null;
+    const varPct = _PC_CONS_VARIAVEIS.reduce((s, g) => s + (r.pct(g) || 0), 0);
+    return { canal, u: r.u, media: r.fatMes, min: f.min, mc: 1 - varPct / 100, fixo: r.soma('fixo') / r.n };
+  }).filter(Boolean);
+  if (!lojas.length) return null;
+  const somaMedia = lojas.reduce((s, l) => s + l.media, 0), comp = cp?.total || 0;
+  const conta = l => {
+    l.eq = l.mc > 0 ? l.fixo / l.mc : Infinity;                    // paga o fixo a partir de
+    l.eqTudo = l.mc > 0 ? (l.fixo + l.comp) / l.mc : Infinity;     // paga fixo + compromissos
+    l.noMin = l.mc * l.min - l.fixo - l.comp;                       // sobra (+) ou falta (−) no mês mínimo
+    l.naMedia = l.mc * l.media - l.fixo - l.comp;
+  };
+  lojas.forEach(l => { l.comp = somaMedia > 0 ? comp * l.media / somaMedia : 0; conta(l); });
+  const emp = { u: 'Empresa', media: somaMedia, min: lojas.reduce((s, l) => s + l.min, 0),
+    mc: somaMedia > 0 ? lojas.reduce((s, l) => s + l.mc * l.media, 0) / somaMedia : 0,
+    fixo: lojas.reduce((s, l) => s + l.fixo, 0), comp };
+  conta(emp);
+  return { lojas, emp, meses: cp?.meses || [] };
+}
+
+function _pcConsEquilibrioHTML(r0) {
+  if (!_pc.fat) return '';
+  const e = _pcConsEquilibrio();
+  if (!e) return '<div class="small text-muted">O Financeiro ainda não tem mês fechado.</div>';
+  const fat = v => isFinite(v) ? r0(v) : 'não paga';
+  const res = v => `<span class="${v >= 0 ? 'pc-cons-sobra' : 'pc-cons-falta'}">${v >= 0 ? 'sobra' : 'falta'} ${r0(Math.abs(v))}</span>`;
+  const cartao = (l, tot) => `<div class="pc-cons-loja${tot ? ' tot' : ''}">
+      <div class="tit">${esc(l.u)}${l.canal ? ` <span>${_PC_NOME_CANAL[l.canal]}</span>` : ''}</div>
+      <div class="l"><span>Margem de contribuição</span><b>${_pcPct(l.mc * 100)}</b></div>
+      <div class="l"><span>Fixo / mês</span><b>${r0(l.fixo)}</b></div>
+      <div class="l"><span>Compromissos / mês</span><b>${r0(l.comp)}</b></div>
+      <div class="l"><span>Paga o fixo a partir de</span><b>${fat(l.eq)}</b></div>
+      <div class="l destaque"><span>Paga tudo a partir de</span><b>${fat(l.eqTudo)}</b></div>
+      <div class="l"><span>Na média de hoje (${r0(l.media)})</span>${res(l.naMedia)}</div>
+      <div class="l"><span>No faturamento mínimo (${r0(l.min)})</span>${res(l.noMin)}</div>
+    </div>`;
+  return `
+    <div class="small text-muted mb-1">Com os preços e custos de hoje: CMV e despesas realizados em ${e.meses.map(_pcMesNome).join(' + ') || 'meses fechados'}. Compromissos = os marcados acima, divididos pelo faturamento de cada loja.</div>
+    <div class="pc-cons-lojas">${e.lojas.map(l => cartao(l)).join('')}${e.lojas.length > 1 ? cartao(e.emp, true) : ''}</div>
+    <div class="small text-muted">Margem de contribuição: o que sobra de cada R$ 100 vendidos para pagar fixo, compromissos e lucro. A linha Empresa usa o mix de vendas de hoje entre as lojas. O fixo do Centro inclui a Central de Produção, o Estoque Central e o administrativo (o Financeiro ainda não separa).</div>`;
+}
+
 async function pcConsConta(nome, on) {
   const ok = await _pcSalvar(c => { c.cons = { ...(c.cons || {}), contas: { ...(c.cons?.contas || {}), [nome]: !!on } }; });
   if (ok) _pcRenderPrecos(); else _pcConsPainel();
@@ -1412,6 +1464,7 @@ function _pcConsPainelHTML(el) {
     </div>
     <div class="plan-painel-grade">${campo('salao')}${campo('deliv')}</div>
     <div class="mt-2"><span class="plan-painel-rot">Lucro mínimo: o mês fraco tem que pagar os compromissos</span>${_pcConsLucroHTML(r0)}</div>
+    <div class="mt-3"><span class="plan-painel-rot">Faturamento para pagar as contas, por loja</span>${_pcConsEquilibrioHTML(r0)}</div>
     <div class="mt-3"><span class="plan-painel-rot">Custo dos insumos: maior preço pago</span>${custo}</div>
     <div class="plan-como mt-2"><dl>
       <dt>Faturamento</dt><dd>o fixo em reais não cai quando a venda cai. Num mês fraco ele pesa mais no preço; impostos, cartão, comissão e variável continuam como % da venda.</dd>

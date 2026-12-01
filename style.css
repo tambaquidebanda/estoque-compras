@@ -825,6 +825,18 @@ body:has(#barra-teste) .plan-rodape { bottom: 56px; }
 .pc-cons-contas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 28px; font-size: .8rem; max-width: 880px; }
 .pc-cons-contas label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 0; border-bottom: 1px solid var(--pl-linha); cursor: pointer; }
 .pc-cons-contas .v { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc-cons-lojas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; max-width: 1000px; margin-bottom: 6px; }
+.pc-cons-loja { border: 1px solid var(--pl-linha); border-radius: 8px; padding: 8px 12px; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.pc-cons-loja.tot { background: var(--pl-teal-claro); }
+.pc-cons-loja .tit { font-weight: 800; color: var(--pl-tinta); margin-bottom: 4px; }
+.pc-cons-loja .tit span { font-weight: 400; color: var(--pl-cinza); }
+.pc-cons-loja .l { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.pc-cons-loja .l > span:first-child { color: var(--pl-cinza); }
+.pc-cons-loja .l b, .pc-cons-loja .l > span:last-child { white-space: nowrap; }
+.pc-cons-loja .l.destaque { border-top: 1px solid var(--pl-linha); margin-top: 2px; padding-top: 4px; }
+.pc-cons-loja .l.destaque > * { color: var(--pl-tinta); font-weight: 800; }
+.pc-cons-sobra { color: var(--pl-teal); font-weight: 700; }
+.pc-cons-falta { color: var(--pl-vermelho); font-weight: 700; }
 .pc-cons-contas label:has(input:not(:checked)) span { color: var(--pl-cinza); }
 .pc-dica { font-size: .74rem; color: var(--pl-cinza); }
 .pc-dica b { color: var(--pl-tinta); }
