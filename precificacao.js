@@ -78,7 +78,9 @@ function _pcPadrao() {
     appProprio: null,                   // produto_id vendidos no app próprio (delivery sem iFood); null = nunca marcado
     proposto: {},                       // produto_id -> preço em estudo (um preço por produto, igual ao PDV)
     secoes: _pcSecoesPadrao(),          // canal -> [{ id, nome, grupos: [nome do grupo do cadastro] }]
-    cons: { salao: null, deliv: null }, // faturamento mínimo / mês do cenário conservador (null = menor mês)
+    // cenário conservador: faturamento mínimo / mês (null = menor mês); contas de "fora da operação"
+    // que o lucro tem que pagar (nome -> true/false; fora daqui = padrão pelo nome); extra = R$/mês a mais
+    cons: { salao: null, deliv: null, contas: {}, extra: 0 },
     iniciado: false,
     avisoInicial: false,
   };
@@ -102,7 +104,8 @@ function _pcMesclar(v) {
     appProprio: Array.isArray(v.appProprio) ? [...v.appProprio] : null,
     proposto: { ...(v.proposto || {}) },
     secoes: _pcMesclarSecoes(v.secoes),
-    cons: { salao: Number(v.cons?.salao) > 0 ? Number(v.cons.salao) : null, deliv: Number(v.cons?.deliv) > 0 ? Number(v.cons.deliv) : null },
+    cons: { salao: Number(v.cons?.salao) > 0 ? Number(v.cons.salao) : null, deliv: Number(v.cons?.deliv) > 0 ? Number(v.cons.deliv) : null,
+            contas: { ...(v.cons?.contas || {}) }, extra: Number(v.cons?.extra) > 0 ? Number(v.cons.extra) : 0 },
   };
 }
 
@@ -1055,8 +1058,51 @@ function _pcConsFat(canal) {
 function _pcCompEf(canal, modo) {
   const base = _pc.cfg[canal];
   if (_pcModo(modo) !== 'cons') return base;
-  const f = _pcConsFat(canal);
-  return f && f.fator !== 1 ? { ...base, fix: base.fix * f.fator } : base;
+  const f = _pcConsFat(canal), lm = _pcConsLucroMin();
+  const fix = f ? base.fix * f.fator : base.fix;
+  const luc = lm && lm.pct > base.luc ? lm.pct : base.luc;
+  return fix !== base.fix || luc !== base.luc ? { ...base, fix, luc } : base;
+}
+
+// Compromissos que o lucro tem que pagar no mês fraco: as contas de "fora da operação" do
+// Financeiro (parcelamento de imposto, empréstimo, distribuição/retirada…), média dos meses
+// fechados, a EMPRESA TODA (Centro + P10), mais um valor digitado. Como são da empresa, o
+// lucro mínimo é o mesmo % nas duas lojas: compromissos ÷ (faturamento mínimo Centro + P10),
+// igual ao rateio pelo faturamento que o Financeiro usa no imposto.
+const _PC_CONS_COMPROMISSO = /parcelad|distribui|amortiza|emprest|socio|financeira|juros|multa|iof/;
+const _PC_CONS_SEM_DETALHE = 'Fora da operação (total, sem detalhe por conta)';
+const _pcConsContaNoLucro = nome => {
+  const v = _pc.cfg.cons?.contas?.[nome];
+  return typeof v === 'boolean' ? v : nome === _PC_CONS_SEM_DETALHE || _PC_CONS_COMPROMISSO.test(norm(nome));
+};
+function _pcConsCompromissos() {
+  if (!_pc.fat) return null;
+  const meses = _pc.fat.meses.filter(m => m.fechado);
+  if (!meses.length) return null;
+  const n = meses.length, porConta = new Map();
+  let semDetalhe = 0;
+  meses.forEach(m => Object.keys(m.porUni).forEach(u => {
+    const itens = _pc.fat.conta?.get(`${m.mes}|${u}|fora`) || [];
+    itens.forEach(x => porConta.set(x.conta, (porConta.get(x.conta) || 0) + x.valor));
+    semDetalhe += (m.porUni[u].fora || 0) - itens.reduce((s, x) => s + x.valor, 0);
+  }));
+  if (!_pc.fat.conta && semDetalhe) { porConta.set(_PC_CONS_SEM_DETALHE, semDetalhe); semDetalhe = 0; }
+  const contas = [...porConta.entries()].map(([conta, tot]) => ({ conta, mes: tot / n, entra: _pcConsContaNoLucro(conta) }))
+    .filter(x => Math.abs(x.mes) >= 1).sort((a, b) => b.mes - a.mes);
+  const extra = Number(_pc.cfg.cons?.extra) || 0;
+  const total = contas.filter(x => x.entra).reduce((s, x) => s + x.mes, 0) + extra;
+  return { meses: meses.map(m => m.mes), contas, extra, total, semDetalhe: semDetalhe / n, detalheOk: !!_pc.fat.conta };
+}
+function _pcConsLucroMin() {
+  const chave = JSON.stringify(_pc.cfg?.cons || {}) + '|' + !!_pc.fat?.conta;   // o detalhe por conta chega depois do total
+  if (_pcCons.lm && _pcCons.lm.fat === _pc.fat && _pcCons.lm.chave === chave) return _pcCons.lm.val;
+  let val = null;
+  const c = _pcConsCompromissos();
+  const fats = _PC_CANAIS.map(_pcConsFat).filter(Boolean);
+  const fatMin = fats.reduce((s, f) => s + f.min, 0);
+  if (c && c.total > 0 && fatMin > 0) val = { pct: c.total / fatMin * 100, total: c.total, fatMin };
+  _pcCons.lm = { fat: _pc.fat, chave, val };
+  return val;
 }
 
 // Linhas de custo do card (no conservador: custo no maior preço + de onde veio a alta).
@@ -1264,6 +1310,46 @@ async function pcConsFat(canal, txt) {
   } else _pcConsPainel();
 }
 
+function _pcConsLucroHTML(r0) {
+  if (!_pc.fat) return '<div class="small text-muted">Lendo as despesas do Financeiro…</div>';
+  const cp = _pcConsCompromissos();
+  if (!cp) return '<div class="small text-muted">O Financeiro ainda não tem mês fechado: sem compromissos para somar.</div>';
+  const lm = _pcConsLucroMin(), extra = Number(_pc.cfg.cons?.extra) || 0;
+  const lista = cp.contas.map(x => `<label><input type="checkbox" class="form-check-input m-0" data-conta="${esc(x.conta)}" ${x.entra ? 'checked' : ''}
+      onchange="pcConsConta(this.dataset.conta, this.checked)"><span>${esc(x.conta)}</span><span class="v">${r0(x.mes)}</span></label>`).join('');
+  const canais = _PC_CANAIS.map(k => {
+    const alvo = _pc.cfg[k].luc, usa = lm && lm.pct > alvo;
+    return `${_PC_NOME_CANAL[k]}: alvo ${_pcPct(alvo)} → ${usa ? `<b>${_pcPct(lm.pct)}</b>` : 'fica no alvo'}`;
+  }).join(' · ');
+  return `
+    <div class="small text-muted mb-1">Contas de “fora da operação” no Financeiro, empresa toda (Centro + P10), média por mês de ${cp.meses.map(_pcMesNome).join(' + ')}. Marque o que o lucro tem que pagar.</div>
+    ${lista ? `<div class="pc-cons-contas">${lista}</div>` : '<div class="small text-muted">Nenhuma conta de fora da operação nos meses fechados.</div>'}
+    <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+      <label class="small mb-0" for="pc-cons-extra">Outros compromissos por mês (o que não é lançado no Financeiro)</label>
+      <span class="input-group input-group-sm" style="width:170px"><span class="input-group-text">R$</span>
+        <input type="text" inputmode="numeric" class="form-control text-end" id="pc-cons-extra" value="${extra > 0 ? extra.toLocaleString('pt-BR') : '0'}"
+          onfocus="this.select()" oninput="pcConsMascara(this)" onblur="pcConsExtra(this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
+    </div>
+    ${lm ? `<div class="pc-cons-usando mt-2">Compromissos <b>${r0(lm.total)}</b> por mês ÷ faturamento mínimo das duas lojas <b>${r0(lm.fatMin)}</b> = lucro mínimo <b>${_pcPct(lm.pct)}</b></div>
+      <div class="small mt-1">${canais}</div>`
+      : '<div class="small text-muted mt-2">Nada marcado: o lucro do cenário conservador fica no alvo de cada canal.</div>'}`;
+}
+
+async function pcConsConta(nome, on) {
+  const ok = await _pcSalvar(c => { c.cons = { ...(c.cons || {}), contas: { ...(c.cons?.contas || {}), [nome]: !!on } }; });
+  if (ok) _pcRenderPrecos(); else _pcConsPainel();
+}
+
+async function pcConsExtra(txt) {
+  const d = String(txt || '').replace(/,.*$/, '').replace(/\D/g, '');
+  const val = d ? Number(d) : 0;
+  if (val === (Number(_pc.cfg.cons?.extra) || 0)) return;
+  if (await _pcSalvar(c => { c.cons = { ...(c.cons || {}), extra: val }; })) {
+    toast(`Outros compromissos: R$ ${val.toLocaleString('pt-BR')} por mês.`, 'ok');
+    _pcRenderPrecos();
+  } else _pcConsPainel();
+}
+
 function _pcConsPainel() {
   const btn = document.getElementById('pc-cons-btn');
   if (btn) {
@@ -1325,10 +1411,12 @@ function _pcConsPainelHTML(el) {
       <label class="form-check-label fw-bold" for="pc-cons-on">Calcular os preços mínimos no cenário conservador</label>
     </div>
     <div class="plan-painel-grade">${campo('salao')}${campo('deliv')}</div>
-    <div class="mt-2"><span class="plan-painel-rot">Custo dos insumos: maior preço pago</span>${custo}</div>
+    <div class="mt-2"><span class="plan-painel-rot">Lucro mínimo: o mês fraco tem que pagar os compromissos</span>${_pcConsLucroHTML(r0)}</div>
+    <div class="mt-3"><span class="plan-painel-rot">Custo dos insumos: maior preço pago</span>${custo}</div>
     <div class="plan-como mt-2"><dl>
       <dt>Faturamento</dt><dd>o fixo em reais não cai quando a venda cai. Num mês fraco ele pesa mais no preço; impostos, cartão, comissão e variável continuam como % da venda.</dd>
       <dt>Insumos</dt><dd>cada insumo pelo maior preço pago nos últimos 90 dias (no tamanho padrão do cadastro). Insumo sem compra no período fica no preço de hoje.</dd>
+      <dt>Lucro</dt><dd>no cenário conservador vale o maior entre o lucro alvo de cada canal e o lucro mínimo que paga os compromissos marcados.</dd>
       <dt>Só na tela</dt><dd>nada muda no cadastro, nas fichas ou no PDV. Os faturamentos mínimos ficam gravados; ligar e desligar vale só para você.</dd>
       <dt>Dados</dt><dd>o PDV tem venda desde 16/07/2026. O menor mês sai dos meses fechados pelo Financeiro, então ainda é de poucos meses.</dd>
     </dl></div>`;
@@ -1393,7 +1481,7 @@ function _pcCompResumo() {
   const c = _pc.cfg, rc = c.revcmv / 100;
   const revTxt = `<dt>Revenda</dt><dd>mínimo = custo ÷ ${_pcNum(rc)} (markup ${rc > 0 ? _pcNum(1 / rc) : '—'}). Vale para item marcado como revenda no cadastro.</dd>`;
   const fC = _pcConsAtivo() ? _pcConsFat(_pc.canal) : null, sC = _pcConsAtivo() ? _pcCompEf(_pc.canal) : null;
-  const consTxt = sC ? `<dt>Conservador</dt><dd>ligado: fixo ${_pcPct(c[_pc.canal].fix)} → <b>${_pcPct(sC.fix)}</b>${fC ? ` (faturamento de R$ ${Math.round(fC.min).toLocaleString('pt-BR')})` : ''}, insumos no maior preço pago em 90 dias. Os cards usam essa conta.</dd>` : '';
+  const consTxt = sC ? `<dt>Conservador</dt><dd>ligado: fixo ${_pcPct(c[_pc.canal].fix)} → <b>${_pcPct(sC.fix)}</b>${fC ? ` (faturamento de R$ ${Math.round(fC.min).toLocaleString('pt-BR')})` : ''}${sC.luc !== c[_pc.canal].luc ? `, lucro ${_pcPct(c[_pc.canal].luc)} → <b>${_pcPct(sC.luc)}</b> (paga os compromissos)` : ''}, insumos no maior preço pago em 90 dias. Os cards usam essa conta.</dd>` : '';
   if (_pc.canal === 'salao') {
     const s = c.salao, varTot = s.imp + s.com + s.tax + s.var, alvo = _pcCmvAlvoSalao('normal');
     el.innerHTML = `<dl>

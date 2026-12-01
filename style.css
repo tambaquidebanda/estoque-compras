@@ -822,6 +822,10 @@ body:has(#barra-teste) .plan-rodape { bottom: 56px; }
 .pc-linhas .l.pc-cons-de { padding-top: 0; font-size: .72rem; }
 .pc-linhas .l.pc-cons-de b { color: var(--pl-tinta); font-weight: 700; }
 .pc-cons-usando { font-size: .82rem; color: var(--pl-tinta); }
+.pc-cons-contas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 28px; font-size: .8rem; max-width: 880px; }
+.pc-cons-contas label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 0; border-bottom: 1px solid var(--pl-linha); cursor: pointer; }
+.pc-cons-contas .v { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc-cons-contas label:has(input:not(:checked)) span { color: var(--pl-cinza); }
 .pc-dica { font-size: .74rem; color: var(--pl-cinza); }
 .pc-dica b { color: var(--pl-tinta); }
 .pc-abaixo { background: var(--pl-vermelho-claro); border-radius: 8px; padding: 7px 9px; font-size: .75rem; color: var(--pl-vermelho); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
