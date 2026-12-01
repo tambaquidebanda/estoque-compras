@@ -482,8 +482,8 @@ function _pcRenderPrecos() {
   if (_pc.compAberta && painel.dataset.canal !== _pc.canal) _pcCompPainel();
   else if (_pc.compAberta) _pcCompResumo();   // a linha do cenário conservador muda sem trocar de canal
   _pcReajPainel();
-  _pcConsPainel();
   if (_pcCons.ligado && !_pcCons.pronto && !_pcCons.carregando && !_pcCons.erro) _pcConsCarregar();
+  _pcConsPainel();
   _pcRenderCards(lista);
   _pcAvisoFiltro(lista.length);
 }
@@ -1247,7 +1247,10 @@ async function pcConsFat(canal, txt) {
   if (/^\d{1,3}(\.\d{3})+$/.test(s.replace(/^R\$\s*/, ''))) s = s.replace(/\./g, '');   // 1.150.000
   const v = s ? _pcLerNum(s) : null;
   if (v != null && !(v > 0)) { toast('Digite o faturamento do mês em reais, ex.: 1.150.000', 'erro'); _pcConsPainel(); return; }
-  const val = v == null ? null : Math.round(v);
+  let val = v == null ? null : Math.round(v);
+  const f = _pcConsFat(canal);
+  if (val != null && f && val === Math.round(f.menor.valor)) val = null;   // igual ao menor mês: segue o menor mês
+  if (val === (Number(_pc.cfg.cons?.[canal]) > 0 ? Math.round(_pc.cfg.cons[canal]) : null)) return;   // nada mudou
   if (await _pcSalvar(c => { c.cons = { ...(c.cons || {}), [canal]: val }; })) _pcRenderPrecos();
   else _pcConsPainel();
 }
@@ -1264,6 +1267,17 @@ function _pcConsPainel() {
   if (!el) return;
   el.classList.toggle('d-none', !_pcCons.aberto);
   if (!_pcCons.aberto) return;
+  // quem está digitando num campo não perde o texto quando a leitura dos preços termina
+  const ativo = el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' ? document.activeElement : null;
+  const manter = ativo && ativo.type === 'text' ? { id: ativo.id, v: ativo.value, a: ativo.selectionStart, b: ativo.selectionEnd } : null;
+  _pcConsPainelHTML(el);
+  if (manter) {
+    const e = document.getElementById(manter.id);
+    if (e) { e.value = manter.v; e.focus(); try { e.setSelectionRange(manter.a, manter.b); } catch (x) { /* sem seleção */ } }
+  }
+}
+
+function _pcConsPainelHTML(el) {
   const r0 = v => 'R$ ' + Math.round(v || 0).toLocaleString('pt-BR');
   const dt = d => String(d || '').split('-').reverse().join('/');
   const campo = canal => {
@@ -1274,10 +1288,10 @@ function _pcConsPainel() {
       <label class="d-block mb-0" for="pc-cons-${canal}"><span class="plan-painel-rot">Faturamento mínimo / mês · ${_PC_NOME_CANAL[canal]} (${_PC_UNI[canal]})</span></label>
       <span class="input-group input-group-sm" style="width:190px"><span class="input-group-text">R$</span>
         <input type="text" inputmode="numeric" class="form-control text-end" id="pc-cons-${canal}"
-          value="${val > 0 ? Math.round(val).toLocaleString('pt-BR') : ''}" placeholder="${f ? Math.round(f.menor.valor).toLocaleString('pt-BR') : ''}"
-          onchange="pcConsFat('${canal}', this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
+          value="${val > 0 ? Math.round(val).toLocaleString('pt-BR') : (f ? Math.round(f.menor.valor).toLocaleString('pt-BR') : '')}"
+          onfocus="this.select()" onblur="pcConsFat('${canal}', this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
       <div class="small text-muted mt-1">${ref}${val > 0
-        ? ` · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="pcConsFat('${canal}','')">usar o menor mês</button>` : (f ? ' · vazio = menor mês' : '')}</div>
+        ? ` · <b>valor digitado</b> · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="pcConsFat('${canal}','')">voltar ao menor mês</button>` : (f ? ' · usando o menor mês (digite outro valor se quiser)' : '')}</div>
       ${f && f.digitado && f.digitado > f.media ? '<div class="small text-danger">Acima da média: o fixo fica como está.</div>' : ''}
       ${f ? `<div class="small mt-1">Fixo ${_pcPct(fx)} → <b>${_pcPct(fx * f.fator)}</b> <span class="text-muted">(${r0(fx / 100 * f.media)} por mês ÷ ${r0(f.min)})</span></div>` : ''}
     </div>`;
