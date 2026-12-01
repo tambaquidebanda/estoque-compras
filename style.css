@@ -821,6 +821,7 @@ body:has(#barra-teste) .plan-rodape { bottom: 56px; }
 .pc-linhas .l:has(+ .pc-cons-de) { border-bottom: 0; }
 .pc-linhas .l.pc-cons-de { padding-top: 0; font-size: .72rem; }
 .pc-linhas .l.pc-cons-de b { color: var(--pl-tinta); font-weight: 700; }
+.pc-cons-usando { font-size: .82rem; color: var(--pl-tinta); }
 .pc-dica { font-size: .74rem; color: var(--pl-cinza); }
 .pc-dica b { color: var(--pl-tinta); }
 .pc-abaixo { background: var(--pl-vermelho-claro); border-radius: 8px; padding: 7px 9px; font-size: .75rem; color: var(--pl-vermelho); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }

@@ -1242,6 +1242,12 @@ function pcConsLigar(on) {
   _pcRenderPrecos();
 }
 
+// Formata enquanto digita: só reais inteiros, com ponto de milhar (1150000 → 1.150.000).
+function pcConsMascara(inp) {
+  const d = inp.value.replace(/,.*$/, '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  inp.value = d ? Number(d).toLocaleString('pt-BR') : '';
+}
+
 async function pcConsFat(canal, txt) {
   let s = String(txt || '').trim();
   if (/^\d{1,3}(\.\d{3})+$/.test(s.replace(/^R\$\s*/, ''))) s = s.replace(/\./g, '');   // 1.150.000
@@ -1251,8 +1257,11 @@ async function pcConsFat(canal, txt) {
   const f = _pcConsFat(canal);
   if (val != null && f && val === Math.round(f.menor.valor)) val = null;   // igual ao menor mês: segue o menor mês
   if (val === (Number(_pc.cfg.cons?.[canal]) > 0 ? Math.round(_pc.cfg.cons[canal]) : null)) return;   // nada mudou
-  if (await _pcSalvar(c => { c.cons = { ...(c.cons || {}), [canal]: val }; })) _pcRenderPrecos();
-  else _pcConsPainel();
+  if (await _pcSalvar(c => { c.cons = { ...(c.cons || {}), [canal]: val }; })) {
+    const g = _pcConsFat(canal);
+    if (g) toast(`${_PC_NOME_CANAL[canal]}: cenário conservador com faturamento de R$ ${Math.round(g.min).toLocaleString('pt-BR')}${val == null ? ' (menor mês)' : ''}.`, 'ok');
+    _pcRenderPrecos();
+  } else _pcConsPainel();
 }
 
 function _pcConsPainel() {
@@ -1273,7 +1282,7 @@ function _pcConsPainel() {
   _pcConsPainelHTML(el);
   if (manter) {
     const e = document.getElementById(manter.id);
-    if (e) { e.value = manter.v; e.focus(); try { e.setSelectionRange(manter.a, manter.b); } catch (x) { /* sem seleção */ } }
+    if (e) { e.value = manter.v; pcConsMascara(e); e.focus(); try { e.setSelectionRange(manter.a, manter.b); } catch (x) { /* sem seleção */ } }
   }
 }
 
@@ -1289,9 +1298,11 @@ function _pcConsPainelHTML(el) {
       <span class="input-group input-group-sm" style="width:190px"><span class="input-group-text">R$</span>
         <input type="text" inputmode="numeric" class="form-control text-end" id="pc-cons-${canal}"
           value="${val > 0 ? Math.round(val).toLocaleString('pt-BR') : (f ? Math.round(f.menor.valor).toLocaleString('pt-BR') : '')}"
-          onfocus="this.select()" onblur="pcConsFat('${canal}', this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
-      <div class="small text-muted mt-1">${ref}${val > 0
-        ? ` · <b>valor digitado</b> · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="pcConsFat('${canal}','')">voltar ao menor mês</button>` : (f ? ' · usando o menor mês (digite outro valor se quiser)' : '')}</div>
+          onfocus="this.select()" oninput="pcConsMascara(this)" onblur="pcConsFat('${canal}', this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
+      ${f ? `<div class="pc-cons-usando mt-1">Calculando com <b>${r0(f.min)}</b> ${val > 0
+        ? `(valor digitado) · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="pcConsFat('${canal}','')">voltar ao menor mês</button>`
+        : `(menor mês, ${_pcMesNome(f.menor.mes)})`}</div>` : ''}
+      <div class="small text-muted">${ref}</div>
       ${f && f.digitado && f.digitado > f.media ? '<div class="small text-danger">Acima da média: o fixo fica como está.</div>' : ''}
       ${f ? `<div class="small mt-1">Fixo ${_pcPct(fx)} → <b>${_pcPct(fx * f.fator)}</b> <span class="text-muted">(${r0(fx / 100 * f.media)} por mês ÷ ${r0(f.min)})</span></div>` : ''}
     </div>`;
