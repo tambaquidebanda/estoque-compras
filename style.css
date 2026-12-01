@@ -624,6 +624,7 @@ h1 {
 .plan-barra { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .plan-barra-dir { display: flex; align-items: center; gap: 8px; }
 .plan-barra-esq { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#pg-precificacao .plan-barra-dir { flex-wrap: wrap; max-width: 100%; }
 .plan-chega { border: 1px solid var(--pl-linha); background: var(--superficie); border-radius: 99px; padding: 2px 6px 2px 12px; font-size: .82rem; color: var(--pl-tinta); display: flex; gap: 6px; align-items: center; }
 .plan-chega .bi-truck { color: var(--pl-teal); }
 .plan-chega label { margin: 0; }
@@ -817,6 +818,9 @@ body:has(#barra-teste) .plan-rodape { bottom: 56px; }
 .pc-linhas .k { color: var(--pl-cinza); }
 .pc-linhas .v { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--pl-tinta); white-space: nowrap; }
 .pc-linhas .v.min { color: var(--pl-teal); }
+.pc-linhas .l:has(+ .pc-cons-de) { border-bottom: 0; }
+.pc-linhas .l.pc-cons-de { padding-top: 0; font-size: .72rem; }
+.pc-linhas .l.pc-cons-de b { color: var(--pl-tinta); font-weight: 700; }
 .pc-dica { font-size: .74rem; color: var(--pl-cinza); }
 .pc-dica b { color: var(--pl-tinta); }
 .pc-abaixo { background: var(--pl-vermelho-claro); border-radius: 8px; padding: 7px 9px; font-size: .75rem; color: var(--pl-vermelho); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }

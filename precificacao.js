@@ -28,6 +28,8 @@
 //             o PDV com o MÍNIMO DO iFOOD (mínimo próprio × multiplicador). Produto marcado como
 //             "app próprio" (Cliente Fiel: sem comissão do iFood) compara com o mínimo próprio.
 //   Revenda   mínimo = custo ÷ CMV alvo (0,40 → markup 2,5), nos dois canais
+//   Cenário conservador (01/12): fixo no faturamento mínimo + insumo no maior preço pago em 90
+//             dias. Conta de tela, ver "cenário conservador" mais abaixo.
 // ═══════════════════════════════════════════════════════════════════════════
 
 const _PC_CFG = 'precificacao_config';
@@ -76,6 +78,7 @@ function _pcPadrao() {
     appProprio: null,                   // produto_id vendidos no app próprio (delivery sem iFood); null = nunca marcado
     proposto: {},                       // produto_id -> preço em estudo (um preço por produto, igual ao PDV)
     secoes: _pcSecoesPadrao(),          // canal -> [{ id, nome, grupos: [nome do grupo do cadastro] }]
+    cons: { salao: null, deliv: null }, // faturamento mínimo / mês do cenário conservador (null = menor mês)
     iniciado: false,
     avisoInicial: false,
   };
@@ -99,6 +102,7 @@ function _pcMesclar(v) {
     appProprio: Array.isArray(v.appProprio) ? [...v.appProprio] : null,
     proposto: { ...(v.proposto || {}) },
     secoes: _pcMesclarSecoes(v.secoes),
+    cons: { salao: Number(v.cons?.salao) > 0 ? Number(v.cons.salao) : null, deliv: Number(v.cons?.deliv) > 0 ? Number(v.cons.deliv) : null },
   };
 }
 
@@ -277,6 +281,7 @@ async function carregarPrecificacao() {
       }
       _pcIndexar();
       _pc.fat = null;                 // faturamento relido quando abrir Despesas
+      _pcCons.pronto = false;         // custos novos: o cenário conservador refaz as fichas
       _pc.erro = null;
     } catch (e) {
       console.error('precificação:', e);
@@ -296,6 +301,8 @@ function pcLimpar() {
   _pc.abertosCfg.clear();
   _pcReaj.aberto = false;
   document.getElementById('pc-reaj')?.classList.add('d-none');
+  Object.assign(_pcCons, { aberto: false, pronto: false, erro: null, info: null });
+  document.getElementById('pc-cons')?.classList.add('d-none');
   ['pc-kpis', 'pc-cards', 'pc-grupos', 'pc-sit', 'pc-comp', 'pc-aviso', 'pc-view-despesas', 'pc-view-config', 'pc-comp-chip']
     .forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = ''; });
   const b = document.getElementById('pc-busca');
@@ -317,18 +324,21 @@ function _pcMultApp(d) {
   const coef = d.tk > 0 ? (d.eg + d.fg) / d.tk : 0;
   return d.com < 100 ? (1 + coef) / (1 - d.com / 100) : null;
 }
-function _pcCalc(p, preco, canal = _pc.canal) {
-  const c = _pc.cfg, custo = p._custo, P = preco;
+// modo: 'normal' | 'cons' (cenário conservador); sem modo = o que está ligado na tela.
+function _pcCalc(p, preco, canal = _pc.canal, modo) {
+  const c = _pc.cfg, P = preco, cons = _pcModo(modo) === 'cons';
+  const custo = cons && p._custoCons != null ? p._custoCons : p._custo;
+  const comp = _pcCompEf(canal, modo);
   const rcmv = c.revcmv / 100;
   let minimo, mc = null, eg = null, ci = null, com$ = null, outro = null, app = false, minProprio = null;
   if (canal === 'salao') {
-    const s = c.salao, varTot = s.imp + s.com + s.tax + s.var;
+    const s = comp, varTot = s.imp + s.com + s.tax + s.var;
     const base = (varTot + s.fix + s.luc) / 100;
     const mk = p._rev ? (rcmv > 0 ? 1 / rcmv : Infinity) : (base < 1 ? 1 / (1 - base) : Infinity);
     minimo = custo * mk;
     if (P > 0) mc = (1 - varTot / 100 - custo / P) * 100;
   } else {
-    const d = c.deliv, div = 1 - (d.fix + d.var + d.ci + d.luc) / 100;
+    const d = comp, div = 1 - (d.fix + d.var + d.ci + d.luc) / 100;
     minProprio = p._rev ? (rcmv > 0 ? custo / rcmv : Infinity) : (div > 0 ? custo / div : Infinity);
     const mult = _pcMultApp(d);
     app = !!_pc.sets?.appProprio?.has(p.id);
@@ -470,7 +480,10 @@ function _pcRenderPrecos() {
   const painel = document.getElementById('pc-comp');
   painel.classList.toggle('d-none', !_pc.compAberta);
   if (_pc.compAberta && painel.dataset.canal !== _pc.canal) _pcCompPainel();
+  else if (_pc.compAberta) _pcCompResumo();   // a linha do cenário conservador muda sem trocar de canal
   _pcReajPainel();
+  _pcConsPainel();
+  if (_pcCons.ligado && !_pcCons.pronto && !_pcCons.carregando && !_pcCons.erro) _pcConsCarregar();
   _pcRenderCards(lista);
   _pcAvisoFiltro(lista.length);
 }
@@ -526,11 +539,11 @@ function _pcKpis(base) {
     kpi('Produtos', base.length, semCalc ? `${semCalc} sem custo ou sem preço` : 'com custo e preço') +
     kpi('Preço médio', mPreco == null ? '—' : brl(mPreco), _pcTemPropostaNaLista(base) ? 'inclui preços propostos' : 'preço de tabela do PDV') +
     terceiro +
-    kpi('Precisam de aumento', aumento, aumento ? 'abaixo do mínimo, fora as iscas' : 'nenhum abaixo do mínimo', aumento > 0);
+    kpi('Precisam de aumento', aumento, (aumento ? 'abaixo do mínimo, fora as iscas' : 'nenhum abaixo do mínimo') + (_pcConsAtivo() ? ' · cenário conservador' : ''), aumento > 0);
 }
 const _pcTemPropostaNaLista = base => base.some(x => _pcTemProposta(x.p));
-function _pcCmvAlvoSalao() {
-  const s = _pc.cfg.salao, base = (s.imp + s.com + s.tax + s.var + s.fix + s.luc) / 100;
+function _pcCmvAlvoSalao(modo) {
+  const s = _pcCompEf('salao', modo), base = (s.imp + s.com + s.tax + s.var + s.fix + s.luc) / 100;
   return base < 1 ? (1 - base) * 100 : null;
 }
 
@@ -648,8 +661,9 @@ function _pcCardHTML(p) {
       ${precos}
       <div data-k="prop"></div>
       <div class="pc-linhas">
-        <div class="l"><span class="k">${p._ficha ? 'Custo da ficha' : 'Custo (cadastro)'}</span><span class="v">${p._custo > 0 ? brl(p._custo) : '—'}</span></div>
-        <div class="l"><span class="k">Preço mínimo<span data-k="rotMin"></span>${rev}</span><span class="v min" data-k="min"></span></div>
+        ${_pcCustoLinhas(p)}
+        <div class="l"><span class="k">Preço mínimo${_pcConsAtivo() ? ' conservador' : ''}<span data-k="rotMin"></span>${rev}</span><span class="v min" data-k="min"></span></div>
+        ${_pcConsAtivo() ? '<div class="l"><span class="k">Mínimo normal</span><span class="v" data-k="minN"></span></div>' : ''}
         ${deliv ? `<div class="l" data-k="lMinP"><span class="k">Mínimo próprio × ${_pcNum(_pcMultApp(_pc.cfg.deliv) || 0, 3)}</span><span class="v" data-k="minP"></span></div>
         <div class="l" data-k="lCom"><span class="k">Comissão do iFood</span><span class="v" data-k="com"></span></div>
         <div class="l" data-k="lEg"><span class="k">Entrega embutida</span><span class="v" data-k="eg"></span></div>
@@ -677,6 +691,7 @@ function _pcPintar(card, p, digitado = null) {
   elSt.className = 'pc-st ' + st.cls;
   elSt.textContent = st.txt;
   $k('min').textContent = k.semCusto || !isFinite(k.minimo) ? '—' : brl(k.minimo);
+  if ($k('minN')) { const n = _pcCalc(p, preco, _pc.canal, 'normal'); $k('minN').textContent = n.semCusto || !isFinite(n.minimo) ? '—' : brl(n.minimo); }
   $k('cmv').textContent = _pcPct(k.cmv);
   if (deliv) {
     $k('rotMin').textContent = k.app ? ' (app próprio)' : ' (iFood)';
@@ -1002,6 +1017,298 @@ async function pcDesfazerReaj() {
   _pcReajPainel();
 }
 
+// ── cenário conservador ─────────────────────────────────────────────────────
+// 01/12/2026: "e se o mês for fraco e os insumos estiverem no preço mais alto?"
+//   Faturamento mínimo: o fixo em R$ não cai quando a venda cai. Fixo em R$ = fixo% da composição
+//     × faturamento médio dos meses fechados (aba Despesas); no mês fraco ele pesa esse R$ ÷
+//     faturamento mínimo. Só o fixo muda: imposto, cartão, comissão e variável seguem % da venda.
+//     O mínimo é digitado por unidade; vazio = o menor mês fechado que o sistema tem (o PDV só
+//     tem venda desde 16/07/2026, então no começo são poucos meses).
+//   Maior preço pago: cada insumo entra pelo maior preço recebido nos últimos 90 dias, já no
+//     tamanho padrão do cadastro (marca em outro tamanho é convertida, igual ao "último preço" do
+//     recebimento). As fichas são refeitas com esses preços, inclusive ficha dentro de ficha.
+//     Preço mais de 3× o atual fica de fora (cara de erro no recebimento) e aparece no painel.
+//   É conta de tela: nada muda no cadastro, nas fichas ou no PDV. Só os dois faturamentos
+//   mínimos são gravados (na configuração da Precificação). Ligado/desligado é de cada pessoa.
+const _PC_CONS_DIAS = 90, _PC_CONS_SUSPEITO = 3;
+function _pcConsPref() { try { return localStorage.getItem('pc-cons') === '1'; } catch (e) { return false; } }
+const _pcCons = { ligado: _pcConsPref(), aberto: false, pronto: false, carregando: null, erro: null, info: null };
+const _pcConsAtivo = () => _pcCons.ligado && _pcCons.pronto;
+const _pcModo = modo => modo || (_pcConsAtivo() ? 'cons' : 'normal');
+
+// Faturamento médio (a base do fixo%) e mínimo do canal. null sem mês fechado no Financeiro.
+function _pcConsFat(canal) {
+  if (!_pc.fat || !_pc.cfg) return null;
+  const r = _pcDespResumo(canal);
+  if (!r.n) return null;
+  const menor = r.fech.reduce((m, x) => {
+    const v = x.porUni[r.u].faturamento;
+    return !m || v < m.valor ? { valor: v, mes: x.mes } : m;
+  }, null);
+  const digitado = Number(_pc.cfg.cons?.[canal]) > 0 ? Number(_pc.cfg.cons[canal]) : null;
+  const min = digitado || menor.valor;
+  // mínimo acima da média não deixa o cenário "menos conservador" que o normal
+  return { u: r.u, media: r.fatMes, menor, digitado, min, fator: min > 0 ? Math.max(1, r.fatMes / min) : 1 };
+}
+
+// Composição em uso: no conservador o fixo cresce na proporção média ÷ mínimo.
+function _pcCompEf(canal, modo) {
+  const base = _pc.cfg[canal];
+  if (_pcModo(modo) !== 'cons') return base;
+  const f = _pcConsFat(canal);
+  return f && f.fator !== 1 ? { ...base, fix: base.fix * f.fator } : base;
+}
+
+// Linhas de custo do card (no conservador: custo no maior preço + de onde veio a alta).
+function _pcCustoLinhas(p) {
+  const rot = p._ficha ? 'Custo da ficha' : 'Custo (cadastro)';
+  if (!_pcConsAtivo()) return `<div class="l"><span class="k">${rot}</span><span class="v">${p._custo > 0 ? brl(p._custo) : '—'}</span></div>`;
+  const c = p._custoCons;
+  const por = c == null ? 'sem alta nos últimos 90 dias'
+    : (p._consPor?.nome ? `${p._ficha ? 'mais puxou: ' : ''}<b>${esc(p._consPor.nome)}</b> +${brl(p._consPor.d)}` : '');
+  return `<div class="l"><span class="k">${rot} no maior preço</span><span class="v">${(c ?? p._custo) > 0 ? brl(c ?? p._custo) : '—'}</span></div>
+    <div class="l pc-cons-de"><span class="k">hoje ${p._custo > 0 ? brl(p._custo) : '—'}${por ? ' · ' + por : ''}</span></div>`;
+}
+
+async function _pcConsCarregar() {
+  if (_pcCons.carregando) return _pcCons.carregando;
+  _pcCons.erro = null;
+  _pcCons.carregando = (async () => {
+    try {
+      if (!_pc.fat) {
+        try { await _pcLerDespesas(); }
+        catch (e) { console.warn('cenário conservador: sem despesas do Financeiro, o fixo não muda', e); }
+      }
+      const d = new Date(hojeLocal() + 'T12:00:00');
+      d.setDate(d.getDate() - _PC_CONS_DIAS);
+      const desde = d.toISOString().slice(0, 10);
+      const [prods, fichas, ings, recs] = await Promise.all([
+        _pcPaginado('est_produtos', 'id,nome,custo_comp,custo_uso,fator_conversao,perda', q => q.order('id')),
+        _pcPaginado('est_fichas_tecnicas', 'id,produto_id,rendimento', q => q.eq('ativo', true).order('id')),
+        _pcPaginado('est_ficha_ingredientes', 'id,ficha_id,ingrediente_id,quantidade', q => q.order('id')),
+        _pcPaginado('cmp_recebimentos', 'id,data_receb', q => q.gte('data_receb', desde).order('id')),
+      ]);
+      const itens = await _pcConsItens(recs.map(r => r.id), desde);
+      _pcConsCalcular({ prods, fichas, ings, recs, itens, desde });
+      _pcCons.pronto = true;
+    } catch (e) {
+      console.error('cenário conservador:', e);
+      _pcCons.erro = e;
+      _pcCons.pronto = false;
+    } finally {
+      _pcCons.carregando = null;
+    }
+    if (_pc.cfg && _pc.aba === 'precos') _pcRenderPrecos();
+  })();
+  return _pcCons.carregando;
+}
+
+// Lista grande no .in() estoura a URL: lotes de 100 ids, 6 lotes por vez.
+async function _pcEmLotes(ids, ler) {
+  const lotes = [];
+  for (let i = 0; i < ids.length; i += 100) lotes.push(ids.slice(i, i + 100));
+  let todos = [];
+  for (let i = 0; i < lotes.length; i += 6) {
+    const r = await Promise.all(lotes.slice(i, i + 6).map(ler));
+    r.forEach(x => { todos = todos.concat(x); });
+  }
+  return todos;
+}
+
+// Itens recebidos. Quase todos chegam sem produto_id (o recebimento não gravava), mas todos
+// têm compra_id: o produto vem da linha do pedido (cmp_compras.produto_id), por ID.
+async function _pcConsItens(recIds, desde) {
+  const cols = 'id,recebimento_id,compra_id,produto_id,valor_unitario,qtd_recebida,bonificado';
+  let comMarca = true;
+  const lerItens = c => _pcEmLotes(recIds, lote => _pcPaginado('cmp_recebimento_itens', c, q => q.in('recebimento_id', lote).order('id')));
+  let itens;
+  try { itens = await lerItens(cols + ',fator_marca'); }
+  catch (e) { if (!/fator_marca|column/i.test(e?.message || '')) throw e; comMarca = false; itens = await lerItens(cols); }
+  const faltam = [...new Set(itens.filter(i => !i.produto_id && i.compra_id).map(i => i.compra_id))];
+  if (faltam.length) {
+    // pedidos dos 4 meses antes do período, em poucas páginas; o que ficar de fora vai pelo id
+    const c = 'id,produto_id' + (comMarca ? ',fator_marca' : '');
+    const d = new Date(desde + 'T12:00:00');
+    d.setDate(d.getDate() - 120);
+    const porCompra = new Map((await _pcPaginado('cmp_compras', c, q => q.gte('data', d.toISOString().slice(0, 10)).order('id'))).map(x => [x.id, x]));
+    const resto = faltam.filter(id => !porCompra.has(id));
+    if (resto.length) (await _pcEmLotes(resto, lote => _pcPaginado('cmp_compras', c, q => q.in('id', lote).order('id')))).forEach(x => porCompra.set(x.id, x));
+    itens.forEach(i => {
+      if (i.produto_id) return;
+      const cp = porCompra.get(i.compra_id);
+      if (!cp) return;
+      i.produto_id = cp.produto_id;
+      if (!(Number(i.fator_marca) > 0) && Number(cp.fator_marca) > 0) i.fator_marca = cp.fator_marca;
+    });
+  }
+  return itens;
+}
+
+function _pcConsCalcular({ prods, fichas, ings, recs, itens, desde }) {
+  const porId = new Map(prods.map(p => [p.id, p]));
+  const dataRec = new Map(recs.map(r => [r.id, r.data_receb]));
+  const fichaDe = new Map();   // produto_id -> ficha (a de menor id, igual à janela da ficha)
+  fichas.forEach(f => { if (!fichaDe.has(f.produto_id)) fichaDe.set(f.produto_id, f); });
+
+  // maior preço pago por produto, no tamanho padrão do cadastro
+  const maior = new Map();
+  itens.forEach(it => {
+    const pr = porId.get(it.produto_id), v = Number(it.valor_unitario);
+    if (!pr || it.bonificado || !(Number(it.qtd_recebida) > 0) || !(v > 0)) return;
+    const fm = Number(it.fator_marca), fp = Number(pr.fator_conversao) || 1;
+    const preco = fm > 0 ? v * fp / fm : v;
+    const m = maior.get(pr.id);
+    if (!m || preco > m.preco) maior.set(pr.id, { preco, data: dataRec.get(it.recebimento_id) || '' });
+  });
+
+  // custo de compra de cada produto: hoje (N) e no maior preço (C). Com ficha, sai da receita.
+  const N = new Map(), C = new Map(), suspeitos = [], altas = [];
+  prods.forEach(p => {
+    const atual = Number(p.custo_comp) || Number(p.custo_uso) || 0;
+    N.set(p.id, atual);
+    let c = atual;
+    const m = maior.get(p.id);
+    if (m && !fichaDe.has(p.id) && m.preco > atual + 0.005) {
+      if (atual > 0 && m.preco > atual * _PC_CONS_SUSPEITO) suspeitos.push({ nome: p.nome, atual, preco: m.preco, data: m.data });
+      else { c = m.preco; altas.push({ nome: p.nome, atual, preco: m.preco, data: m.data }); }
+    }
+    C.set(p.id, c);
+  });
+
+  // fichas refeitas (mesma conta do _resyncFichasCore: compra ÷ conversão ÷ (1 − perda))
+  const ingsDe = {};
+  ings.forEach(i => { (ingsDe[i.ficha_id] = ingsDe[i.ficha_id] || []).push(i); });
+  const uso = (mapa, id) => {
+    const x = porId.get(id);
+    if (!x) return 0;
+    const r = 1 - (Number(x.perda) || 0) / 100;
+    return r > 0 ? (mapa.get(id) || 0) / (Number(x.fator_conversao) || 1) / r : 0;
+  };
+  const refazer = mapa => {
+    let mudou = true;
+    for (let passe = 0; mudou && passe < 12; passe++) {
+      mudou = false;
+      fichaDe.forEach((f, pid) => {
+        const tot = (ingsDe[f.id] || []).reduce((s, i) => s + (Number(i.quantidade) || 0) * uso(mapa, i.ingrediente_id), 0);
+        const porcao = Number(f.rendimento) > 0 ? tot / Number(f.rendimento) : tot;
+        if (Math.abs((mapa.get(pid) || 0) - porcao) > 0.0005) { mapa.set(pid, porcao); mudou = true; }
+      });
+    }
+  };
+  refazer(N); refazer(C);
+
+  // No card: custo de hoje (o mesmo da tela) + a alta. Assim a diferença é só preço de insumo.
+  let pratos = 0;
+  _pc.prods.forEach(p => {
+    p._custoCons = null; p._consPor = null;
+    const f = fichaDe.get(p.id);
+    if (p._ficha && f) {
+      const alta = (C.get(p.id) || 0) - (N.get(p.id) || 0);
+      if (alta > 0.005) {
+        p._custoCons = p._custo + alta;
+        const rend = Number(f.rendimento) > 0 ? Number(f.rendimento) : 1;
+        (ingsDe[f.id] || []).forEach(i => {
+          const d = (Number(i.quantidade) || 0) * (uso(C, i.ingrediente_id) - uso(N, i.ingrediente_id)) / rend;
+          if (d > 0.005 && (!p._consPor || d > p._consPor.d)) p._consPor = { nome: porId.get(i.ingrediente_id)?.nome || 'insumo', d };
+        });
+      }
+    } else if (!p._ficha) {
+      const pr = porId.get(p.id), n = N.get(p.id) || 0, c = C.get(p.id) || 0;
+      const perda = Number(pr?.perda) || 0;
+      if (pr && c > n + 0.005 && perda < 100) {
+        p._custoCons = c / (Number(pr.fator_conversao) || 1) / (1 - perda / 100);
+        if (p._custoCons > p._custo + 0.005) p._consPor = { nome: 'maior preço pago', d: p._custoCons - p._custo };
+        else p._custoCons = null;
+      }
+    }
+    if (p._custoCons != null) pratos++;
+  });
+  const razao = (a, b) => (b.atual > 0 ? b.preco / b.atual : 0) - (a.atual > 0 ? a.preco / a.atual : 0);
+  suspeitos.sort(razao); altas.sort(razao);
+  _pcCons.info = { desde, subiram: altas.length, altas, pratos, suspeitos, nRec: recs.length };
+}
+
+function pcToggleCons() {
+  if (!_pc.cfg) return;
+  _pcCons.aberto = !_pcCons.aberto;
+  _pcConsPainel();
+  if (_pcCons.aberto && !_pc.fat)
+    _pcLerDespesas().then(_pcConsPainel).catch(e => console.warn('cenário conservador: despesas', e));
+}
+
+function pcConsLigar(on) {
+  _pcCons.ligado = !!on;
+  try { localStorage.setItem('pc-cons', on ? '1' : '0'); } catch (e) { /* sem storage: só não lembra */ }
+  _pcRenderPrecos();
+}
+
+async function pcConsFat(canal, txt) {
+  let s = String(txt || '').trim();
+  if (/^\d{1,3}(\.\d{3})+$/.test(s.replace(/^R\$\s*/, ''))) s = s.replace(/\./g, '');   // 1.150.000
+  const v = s ? _pcLerNum(s) : null;
+  if (v != null && !(v > 0)) { toast('Digite o faturamento do mês em reais, ex.: 1.150.000', 'erro'); _pcConsPainel(); return; }
+  const val = v == null ? null : Math.round(v);
+  if (await _pcSalvar(c => { c.cons = { ...(c.cons || {}), [canal]: val }; })) _pcRenderPrecos();
+  else _pcConsPainel();
+}
+
+function _pcConsPainel() {
+  const btn = document.getElementById('pc-cons-btn');
+  if (btn) {
+    btn.classList.toggle('btn-warning', _pcCons.ligado);
+    btn.classList.toggle('btn-outline-secondary', !_pcCons.ligado);
+    btn.setAttribute('aria-expanded', String(_pcCons.aberto));
+    btn.innerHTML = `<i class="bi bi-shield-exclamation"></i> Cenário conservador${_pcCons.ligado ? ': ligado' : ''}`;
+  }
+  const el = document.getElementById('pc-cons');
+  if (!el) return;
+  el.classList.toggle('d-none', !_pcCons.aberto);
+  if (!_pcCons.aberto) return;
+  const r0 = v => 'R$ ' + Math.round(v || 0).toLocaleString('pt-BR');
+  const dt = d => String(d || '').split('-').reverse().join('/');
+  const campo = canal => {
+    const f = _pcConsFat(canal), val = _pc.cfg.cons?.[canal], fx = _pc.cfg[canal].fix;
+    const ref = f ? `Média ${r0(f.media)} · menor mês ${r0(f.menor.valor)} (${_pcMesNome(f.menor.mes)})`
+      : (_pc.fat ? 'O Financeiro ainda não tem mês fechado desta unidade: o fixo não muda.' : 'Lendo o faturamento…');
+    return `<div>
+      <label class="d-block mb-0" for="pc-cons-${canal}"><span class="plan-painel-rot">Faturamento mínimo / mês · ${_PC_NOME_CANAL[canal]} (${_PC_UNI[canal]})</span></label>
+      <span class="input-group input-group-sm" style="width:190px"><span class="input-group-text">R$</span>
+        <input type="text" inputmode="numeric" class="form-control text-end" id="pc-cons-${canal}"
+          value="${val > 0 ? Math.round(val).toLocaleString('pt-BR') : ''}" placeholder="${f ? Math.round(f.menor.valor).toLocaleString('pt-BR') : ''}"
+          onchange="pcConsFat('${canal}', this.value)" onkeydown="if(event.key==='Enter')this.blur()"></span>
+      <div class="small text-muted mt-1">${ref}${val > 0
+        ? ` · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="pcConsFat('${canal}','')">usar o menor mês</button>` : (f ? ' · vazio = menor mês' : '')}</div>
+      ${f && f.digitado && f.digitado > f.media ? '<div class="small text-danger">Acima da média: o fixo fica como está.</div>' : ''}
+      ${f ? `<div class="small mt-1">Fixo ${_pcPct(fx)} → <b>${_pcPct(fx * f.fator)}</b> <span class="text-muted">(${r0(fx / 100 * f.media)} por mês ÷ ${r0(f.min)})</span></div>` : ''}
+    </div>`;
+  };
+  const i = _pcCons.info;
+  let custo;
+  if (_pcCons.erro) custo = `<div class="pc-aviso mb-0">Não consegui ler os preços pagos: ${esc(_msgErroBanco(_pcCons.erro))}
+      <button type="button" class="link" onclick="_pcConsCarregar()">Tentar de novo</button></div>`;
+  else if (_pcCons.carregando) custo = '<div class="small text-muted">Lendo os recebimentos dos últimos 90 dias e refazendo as fichas…</div>';
+  else if (!i) custo = '<div class="small text-muted">Ao ligar, cada insumo passa a valer o maior preço pago nos últimos 90 dias e as fichas são refeitas com esses preços.</div>';
+  else custo = `<div class="small">Desde ${dt(i.desde)}: <b>${i.subiram}</b> insumos foram comprados acima do preço de hoje; <b>${i.pratos}</b> produtos de venda ficam com custo maior.</div>
+    ${i.altas.length ? `<details class="small mt-1"><summary>Maiores altas usadas</summary>
+      <ul class="mb-0 mt-1">${i.altas.slice(0, 15).map(x => `<li>${esc(x.nome)}: hoje ${brl(x.atual)}, pago ${brl(x.preco)} em ${dt(x.data)}${x.atual > 0 ? ` (+${_pcPct((x.preco / x.atual - 1) * 100)})` : ''}</li>`).join('')}</ul></details>` : ''}
+    ${i.suspeitos.length ? `<details class="small mt-1"><summary>${i.suspeitos.length} ${i.suspeitos.length === 1 ? 'preço ficou' : 'preços ficaram'} de fora: mais de ${_PC_CONS_SUSPEITO}× o preço de hoje, cara de erro no recebimento</summary>
+      <ul class="mb-0 mt-1">${i.suspeitos.slice(0, 15).map(x => `<li>${esc(x.nome)}: hoje ${brl(x.atual)}, pago ${brl(x.preco)} em ${dt(x.data)}</li>`).join('')}</ul>
+      ${i.suspeitos.length > 15 ? `<div class="text-muted">e mais ${i.suspeitos.length - 15}.</div>` : ''}</details>` : ''}`;
+  el.innerHTML = `
+    <div class="form-check form-switch mb-2">
+      <input class="form-check-input" type="checkbox" role="switch" id="pc-cons-on" ${_pcCons.ligado ? 'checked' : ''} onchange="pcConsLigar(this.checked)">
+      <label class="form-check-label fw-bold" for="pc-cons-on">Calcular os preços mínimos no cenário conservador</label>
+    </div>
+    <div class="plan-painel-grade">${campo('salao')}${campo('deliv')}</div>
+    <div class="mt-2"><span class="plan-painel-rot">Custo dos insumos: maior preço pago</span>${custo}</div>
+    <div class="plan-como mt-2"><dl>
+      <dt>Faturamento</dt><dd>o fixo em reais não cai quando a venda cai. Num mês fraco ele pesa mais no preço; impostos, cartão, comissão e variável continuam como % da venda.</dd>
+      <dt>Insumos</dt><dd>cada insumo pelo maior preço pago nos últimos 90 dias (no tamanho padrão do cadastro). Insumo sem compra no período fica no preço de hoje.</dd>
+      <dt>Só na tela</dt><dd>nada muda no cadastro, nas fichas ou no PDV. Os faturamentos mínimos ficam gravados; ligar e desligar vale só para você.</dd>
+      <dt>Dados</dt><dd>o PDV tem venda desde 16/07/2026. O menor mês sai dos meses fechados pelo Financeiro, então ainda é de poucos meses.</dd>
+    </dl></div>`;
+}
+
 // ── composição (parâmetros do markup) ───────────────────────────────────────
 const _PC_CAMPOS = {
   salao: [['imp', 'Impostos', '%'], ['com', 'Comissão', '%'], ['tax', 'Taxas de cartão', '%'],
@@ -1015,7 +1322,7 @@ function _pcCompChip() {
   const rev = `<span class="sep"></span>Revenda <b>÷${_pcNum(c.revcmv / 100)}</b>`
     + `<span class="sep"></span><span class="pc-comp-acao">${_pc.compAberta ? 'Fechar' : 'Ver a conta'} <i class="bi bi-chevron-${_pc.compAberta ? 'up' : 'down'}"></i></span>`;
   if (_pc.canal === 'salao') {
-    const alvo = _pcCmvAlvoSalao();
+    const alvo = _pcCmvAlvoSalao('normal');
     chip.innerHTML = `<i class="bi bi-sliders"></i> <span class="pc-comp-tit">Composição do preço</span> Markup <b>${alvo ? _pcNum(100 / alvo) : '—'}</b><span class="sep"></span>CMV alvo <b>${_pcPct(alvo)}</b>${rev}`;
   } else {
     const d = c.deliv;
@@ -1060,14 +1367,17 @@ function _pcCompResumo() {
   if (!el) return;
   const c = _pc.cfg, rc = c.revcmv / 100;
   const revTxt = `<dt>Revenda</dt><dd>mínimo = custo ÷ ${_pcNum(rc)} (markup ${rc > 0 ? _pcNum(1 / rc) : '—'}). Vale para item marcado como revenda no cadastro.</dd>`;
+  const fC = _pcConsAtivo() ? _pcConsFat(_pc.canal) : null, sC = _pcConsAtivo() ? _pcCompEf(_pc.canal) : null;
+  const consTxt = sC ? `<dt>Conservador</dt><dd>ligado: fixo ${_pcPct(c[_pc.canal].fix)} → <b>${_pcPct(sC.fix)}</b>${fC ? ` (faturamento de R$ ${Math.round(fC.min).toLocaleString('pt-BR')})` : ''}, insumos no maior preço pago em 90 dias. Os cards usam essa conta.</dd>` : '';
   if (_pc.canal === 'salao') {
-    const s = c.salao, varTot = s.imp + s.com + s.tax + s.var, alvo = _pcCmvAlvoSalao();
+    const s = c.salao, varTot = s.imp + s.com + s.tax + s.var, alvo = _pcCmvAlvoSalao('normal');
     el.innerHTML = `<dl>
       <dt>Variáveis</dt><dd>${_pcPct(varTot)} (impostos + comissão + cartão + perdas)</dd>
       <dt>Markup</dt><dd>1 ÷ (1 − (variáveis ${_pcPct(varTot)} + fixos ${_pcPct(s.fix)} + lucro ${_pcPct(s.luc)})) = 1 ÷ ${alvo ? _pcNum(alvo / 100, 3) : '—'} = <b>${alvo ? _pcNum(100 / alvo) : '—'}</b></dd>
       <dt>CMV alvo</dt><dd>o que sobra para a comida: ${_pcPct(alvo)} do preço (= 1 ÷ markup).</dd>
       <dt>Mínimo</dt><dd>custo da ficha × markup. Ex.: ficha de R$ 20,00 → mínimo ${alvo ? brl(20 * 100 / alvo) : '—'}.</dd>
       ${revTxt}
+      ${consTxt}
       <dt>De onde vem</dt><dd>A aba <b>Despesas</b> traz os % reais do Financeiro (botão "Usar estes números"). O lucro é decisão sua. CMV entra pela ficha, não soma no fixo.</dd></dl>`;
   } else {
     const d = c.deliv;
@@ -1076,7 +1386,7 @@ function _pcCompResumo() {
       <dt>Próprio</dt><dd>mínimo = custo ÷ (1 − (%MNT ${_pcPct(d.fix + d.var + d.ci)} + lucro ${_pcPct(d.luc)})) = custo ÷ ${_pcNum(1 - (d.fix + d.var + d.ci + d.luc) / 100, 3)} → markup <b>${(1 - (d.fix + d.var + d.ci + d.luc) / 100) > 0 ? _pcNum(1 / (1 - (d.fix + d.var + d.ci + d.luc) / 100)) : '—'}</b></dd>
       <dt>Coeficiente</dt><dd>${_pcPct(d.tk > 0 ? (d.eg + d.fg) / d.tk * 100 : null)} = (entrega por pedido + campanha por pedido) ÷ ticket médio.</dd>
       <dt>iFood</dt><dd>(próprio + próprio × coeficiente) ÷ (1 − comissão ${_pcPct(d.com)}) = próprio × <b>${_pcMultApp(d) ? _pcNum(_pcMultApp(d)) : '—'}</b>. O preço do PDV no delivery é o do iFood, então o mínimo do card = mínimo próprio × esse número. Produto marcado como app próprio (Cliente Fiel) usa o mínimo próprio.</dd>
-      ${revTxt}</dl>`;
+      ${revTxt}${consTxt}</dl>`;
   }
 }
 
@@ -1492,7 +1802,7 @@ function _pcDespImpacto(canal, nova) {
   const medir = () => {
     let abaixo = 0, somaMin = 0, n = 0;
     prods.forEach(p => {
-      const k = _pcCalc(p, _pcPreco(p), canal);
+      const k = _pcCalc(p, _pcPreco(p), canal, 'normal');
       if (k.semCusto || k.semPreco || !isFinite(k.minimo)) return;
       n++; somaMin += k.minimo;
       if (k.adic < 0 && !_pc.sets.isca[canal].has(p.id)) abaixo++;
