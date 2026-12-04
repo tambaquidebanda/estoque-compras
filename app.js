@@ -11746,11 +11746,13 @@ async function carregarUsuarios() {
       : 'Funcionário';
     const dt      = new Date(u.created_at).toLocaleDateString('pt-BR');
     const sistemas = u.user_metadata?.sistemas;
+    const BADGE_SIS = {
+      estoque:    '<span class="badge bg-primary me-1">Compras</span>',
+      financeiro: '<span class="badge bg-success me-1">Financeiro</span>',
+      escala:     '<span class="badge me-1" style="background:#8e44ad">Escala</span>',
+    };
     const sisBadges = sistemas
-      ? sistemas.map(s => s === 'estoque'
-          ? '<span class="badge bg-primary me-1">Compras</span>'
-          : '<span class="badge bg-success me-1">Financeiro</span>'
-        ).join('')
+      ? sistemas.map(s => BADGE_SIS[s] || `<span class="badge bg-secondary me-1">${esc(s)}</span>`).join('')
       : '<span class="badge bg-secondary">Todos</span>';
     const precif = u.user_metadata?.precificacao === true;
     const precifBadge = precif ? '<span class="badge me-1" style="background:#0e6b68">Precificação</span>' : '';
@@ -11792,6 +11794,7 @@ async function convidarFuncionario() {
   const sistemas = [];
   if (document.getElementById('inv-sys-estoque').checked)   sistemas.push('estoque');
   if (document.getElementById('inv-sys-financeiro').checked) sistemas.push('financeiro');
+  if (document.getElementById('inv-sys-escala').checked)     sistemas.push('escala');
   if (!sistemas.length) {
     msg.textContent = 'Selecione ao menos um sistema.';
     msg.className   = 'text-danger small mt-2';
@@ -11836,6 +11839,7 @@ function abrirPermissoes(id, email, metaNome, sistemas, precificacao) {
   document.getElementById('perm-user-nome').textContent = `${decodeURIComponent(metaNome)} (${email})`;
   document.getElementById('perm-sys-estoque').checked   = !sistemas || sistemas.includes('estoque');
   document.getElementById('perm-sys-financeiro').checked = !sistemas || sistemas.includes('financeiro');
+  document.getElementById('perm-sys-escala').checked    = Array.isArray(sistemas) && sistemas.includes('escala');
   document.getElementById('perm-precificacao').checked  = precificacao === true;
   document.getElementById('perm-msg').textContent = '';
   new bootstrap.Modal(document.getElementById('modal-perm')).show();
@@ -11849,6 +11853,7 @@ async function salvarPermissoes() {
   const sistemas = [];
   if (document.getElementById('perm-sys-estoque').checked)   sistemas.push('estoque');
   if (document.getElementById('perm-sys-financeiro').checked) sistemas.push('financeiro');
+  if (document.getElementById('perm-sys-escala').checked)     sistemas.push('escala');
 
   if (!sistemas.length) {
     msg.textContent = 'Selecione ao menos um sistema.';

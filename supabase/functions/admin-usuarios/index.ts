@@ -15,6 +15,7 @@
 // Ações (corpo JSON):
 //   { acao: 'listar' }
 //   { acao: 'criar',     email, senha, nome, sistemas, precificacao? }
+//     sistemas: 'estoque' | 'financeiro' | 'escala'
 //   { acao: 'atualizar', id, nome?, sistemas?, precificacao? }
 //   { acao: 'excluir',   id }
 //
@@ -32,7 +33,7 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const SISTEMAS_VALIDOS = ['estoque', 'financeiro'];
+const SISTEMAS_VALIDOS = ['estoque', 'financeiro', 'escala'];
 
 function resp(status: number, corpo: unknown) {
   return new Response(JSON.stringify(corpo), {
