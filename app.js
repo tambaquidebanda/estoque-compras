@@ -10346,7 +10346,8 @@ async function carregarCompras() {
           📤 Enviar Financeiro
         </button>`;
     }
-    const btnFecharPedido = (!isCompExt && !g.recebido)
+    // Só com algo já recebido: com nada recebido o "Fechar" cancelaria o pedido inteiro.
+    const btnFecharPedido = (!isCompExt && !g.recebido && g._temRecebido)
       ? `<button class="btn btn-sm btn-outline-secondary py-0 px-2 d-block mt-1"
           onclick="event.stopPropagation();finalizarPedidoRegular('${esc(g.pedido_num)}')"
           title="Fechar pedido — dispensar itens não entregues">🏁 Fechar Pedido</button>`
@@ -12614,8 +12615,32 @@ async function _executarFinalizarCompExt(pedido_num, conta, ref, unidade_id, nf)
   });
 }
 
+// "Fechar/Finalizar Pedido" dispensa TODO item que nao foi recebido. Com nada
+// recebido, isso cancela o pedido inteiro e ele some da tela de Recebimento, sem
+// conta nem aviso. Caso real: #02688 (34 itens) fechado no celular as 07:59 de
+// 16/12/2026, minutos antes da entrega; #02599 em 10/12. O botao fica no card da
+// lista, colado onde se toca para abrir o pedido. Pedido que nao vem mais se
+// resolve na aba Compras (editar ou excluir), nao aqui.
+async function _fecharSemNadaRecebido(pedido_num) {
+  const { data, error } = await sb.from('cmp_compras')
+    .select('id').eq('pedido_num', pedido_num).eq('status_receb', 'recebido').limit(1);
+  if (error) {
+    toast(`Não foi possível conferir o pedido ${pedido_num} (${error.message}). Nada foi alterado.`, 'erro');
+    return true;
+  }
+  if (!data?.length) {
+    alert(`Nenhum item do pedido ${pedido_num} foi recebido ainda.\n\n` +
+      `Fechar agora marcaria o pedido INTEIRO como não entregue e ele sumiria do Recebimento.\n\n` +
+      `Se a mercadoria chegou, abra o pedido e receba os itens. ` +
+      `Se o pedido não vem mais, peça ao comprador para editar ou excluir na aba Compras.\n\nNada foi alterado.`);
+    return true;
+  }
+  return false;
+}
+
 // Chamado pelo botão "Finalizar Pedido" na Aba Compras
 async function finalizarPedidoCompExt(pedido_num) {
+  if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Finalizar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
   // Marca itens pendentes como dispensados
@@ -12681,6 +12706,7 @@ function _rateioProporcional(linhas, total) {
 }
 
 async function finalizarPedidoRegular(pedido_num) {
+  if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Fechar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
   await sb.from('cmp_compras')
