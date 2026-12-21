@@ -9160,7 +9160,29 @@ async function _finalizarBaseDesmembrada(base, ref, unidade_id) {
   else await _executarFinalizarRegular(base, conta, ref, unidade_id, conta.nf_numero || null);
 }
 
+// Clique duplo no "Confirmar Recebimento" gravava o recebimento DUAS vezes: o botao ficava
+// clicavel durante toda a gravacao e a trava de status (itens ja 'recebido') so pega o
+// segundo clique se o primeiro ja tiver terminado. #02659 (AMBEV, 250 L de chopp) em
+// 19/12/2026: dois cliques com 2 s de diferenca = 2 recebimentos, 500 L no saldo, conta e
+// DOIS rascunhos de R$ 6.655,12 no lugar de um de R$ 3.327,56. O celular ja desligava o
+// botao no primeiro toque; aqui nao. Agora: um recebimento por vez, botao desligado ate o
+// fim (volta sozinho se parar em aviso ou erro).
+let _recebEmVoo = false;
 async function confirmarRecebimento() {
+  if (_recebEmVoo) return;
+  _recebEmVoo = true;
+  const btn = document.getElementById('receb-btn-confirmar');
+  const antes = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Salvando...'; }
+  try {
+    await _confirmarRecebimentoExec();
+  } finally {
+    _recebEmVoo = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = antes; }
+  }
+}
+
+async function _confirmarRecebimentoExec() {
   let pedido_num    = document.getElementById('receb-pedido-num-hidden').value;
   const _pedidoBase = pedido_num;
   const _desm       = !!document.getElementById('receb-desmembrar')?.checked;
