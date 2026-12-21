@@ -10347,7 +10347,9 @@ async function carregarCompras() {
         </button>`;
     }
     // Só com algo já recebido: com nada recebido o "Fechar" cancelaria o pedido inteiro.
-    const btnFecharPedido = (!isCompExt && !g.recebido && g._temRecebido)
+    // Recebimento parcial de um item deixa a linha 'pendente': conta tambem o que esta em
+    // cmp_recebimentos (somaRecebMap), senao o botao sumia (#02747, 21/12/2026).
+    const btnFecharPedido = (!isCompExt && !g.recebido && (g._temRecebido || g.pedido_num in somaRecebMap))
       ? `<button class="btn btn-sm btn-outline-secondary py-0 px-2 d-block mt-1"
           onclick="event.stopPropagation();finalizarPedidoRegular('${esc(g.pedido_num)}')"
           title="Fechar pedido — dispensar itens não entregues">🏁 Fechar Pedido</button>`
@@ -12622,8 +12624,16 @@ async function _executarFinalizarCompExt(pedido_num, conta, ref, unidade_id, nf)
 // lista, colado onde se toca para abrir o pedido. Pedido que nao vem mais se
 // resolve na aba Compras (editar ou excluir), nao aqui.
 async function _fecharSemNadaRecebido(pedido_num) {
-  const { data, error } = await sb.from('cmp_compras')
-    .select('id').eq('pedido_num', pedido_num).eq('status_receb', 'recebido').limit(1);
+  // Recebimento PARCIAL de um item nao deixa linha 'recebido': a linha fica 'pendente'
+  // com a quantidade que falta e o recebimento so existe em cmp_recebimentos. Por isso
+  // olha as duas coisas — so com o status, o #02747 (pimenta rosa 0,192 de 0,3 kg,
+  // 21/12/2026) ficou sem o botao e com o aviso de "nada recebido".
+  const [r1, r2] = await Promise.all([
+    sb.from('cmp_recebimentos').select('id').eq('pedido_num', pedido_num).limit(1),
+    sb.from('cmp_compras').select('id').eq('pedido_num', pedido_num).eq('status_receb', 'recebido').limit(1),
+  ]);
+  const error = r1.error || r2.error;
+  const data = [...(r1.data || []), ...(r2.data || [])];
   if (error) {
     toast(`Não foi possível conferir o pedido ${pedido_num} (${error.message}). Nada foi alterado.`, 'erro');
     return true;

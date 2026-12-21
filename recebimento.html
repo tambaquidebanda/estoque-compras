@@ -624,8 +624,16 @@ async function _executarFinalizarRegularMob(pedido_num, conta, ref) {
 // lista, colado onde se toca para abrir o pedido. Pedido que nao vem mais se
 // resolve na aba Compras (editar ou excluir), nao aqui.
 async function _fecharSemNadaRecebido(pedido_num) {
-  const { data, error } = await sb.from('cmp_compras')
-    .select('id').eq('pedido_num', pedido_num).eq('status_receb', 'recebido').limit(1);
+  // Recebimento PARCIAL de um item nao deixa linha 'recebido': a linha fica 'pendente'
+  // com a quantidade que falta e o recebimento so existe em cmp_recebimentos. Por isso
+  // olha as duas coisas — so com o status, o #02747 (pimenta rosa 0,192 de 0,3 kg,
+  // 21/12/2026) ficou sem o botao e com o aviso de "nada recebido".
+  const [r1, r2] = await Promise.all([
+    sb.from('cmp_recebimentos').select('id').eq('pedido_num', pedido_num).limit(1),
+    sb.from('cmp_compras').select('id').eq('pedido_num', pedido_num).eq('status_receb', 'recebido').limit(1),
+  ]);
+  const error = r1.error || r2.error;
+  const data = [...(r1.data || []), ...(r2.data || [])];
   if (error) {
     toast(`Não foi possível conferir o pedido ${pedido_num} (${error.message}). Nada foi alterado.`, 'err');
     return true;
@@ -860,9 +868,14 @@ async function carregarPedidosPendentes() {
   {
     const nums = Object.keys(grupos);
     for (let i = 0; i < nums.length; i += 100) {
-      const { data: rec } = await sb.from('cmp_compras').select('pedido_num')
-        .in('pedido_num', nums.slice(i, i + 100)).eq('status_receb', 'recebido');
+      const lote = nums.slice(i, i + 100);
+      // Recebimento parcial so aparece em cmp_recebimentos (a linha fica 'pendente'): #02747
+      const [{ data: rec }, { data: cab }] = await Promise.all([
+        sb.from('cmp_compras').select('pedido_num').in('pedido_num', lote).eq('status_receb', 'recebido'),
+        sb.from('cmp_recebimentos').select('pedido_num').in('pedido_num', lote),
+      ]);
       (rec || []).forEach(r => _comReceb.add(r.pedido_num));
+      (cab || []).forEach(r => _comReceb.add(r.pedido_num));
     }
   }
 
