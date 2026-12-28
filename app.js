@@ -10423,7 +10423,7 @@ async function carregarCompras() {
         <div class="d-flex gap-2 justify-content-center align-items-center" onclick="event.stopPropagation()">
           ${podeDevolver ? `
           <span data-bs-toggle="tooltip" data-bs-title="Desfaz o recebimento e o que ele gerou no financeiro, devolvendo o pedido para edição">
-            <button class="btn btn-sm btn-outline-warning py-1 px-2" onclick="event.stopPropagation();devolverPedidoAoEstoque('${g.pedido_num}')" style="white-space:nowrap"><i class="bi bi-arrow-counterclockwise"></i> Devolver</button>
+            <button class="btn btn-sm btn-outline-warning py-1 px-2" onclick="event.stopPropagation();devolverPedidoAoEstoque('${g.pedido_num}', this)" style="white-space:nowrap"><i class="bi bi-arrow-counterclockwise"></i> Devolver</button>
           </span>` : ''}
           <span data-bs-toggle="tooltip" data-bs-title="${editarTitle}">
             <button class="btn btn-sm py-1 px-2 ${podeEditar ? 'btn-outline-primary' : 'btn-outline-secondary'}" ${podeEditar ? `onclick="editarPedido('${g.pedido_num}')"` : 'disabled'} style="white-space:nowrap;pointer-events:${podeEditar?'auto':'none'}"><i class="bi bi-pencil-fill"></i> Editar</button>
@@ -10570,7 +10570,13 @@ function atualizarTotaisDivisao() {
       <td></td><td class="text-center fw-bold" style="color:#198754">${brl(totalB)}</td><td></td></tr>`;
 }
 
-async function confirmarDivisao() {
+// Clique duplo duplicava os itens do pedido (apaga + insere A + insere B, duas vezes).
+async function confirmarDivisao(btn) {
+  return _umaVez('dividir', btn,
+    '<span class="spinner-border spinner-border-sm"></span> Dividindo...', () => _confirmarDivisaoExec());
+}
+
+async function _confirmarDivisaoExec() {
   const unidAId   = document.getElementById('div-unid-a').value;
   const unidBId   = document.getElementById('div-unid-b').value;
   const unidANome = document.getElementById('div-unid-a').selectedOptions[0]?.dataset?.nome || '';
@@ -10634,7 +10640,16 @@ async function confirmarDivisao() {
 //  - o estorno do estoque fica por ULTIMO, com os itens ja lidos na memoria: se
 //    algum passo do financeiro falhar, o saldo nao foi tocado e nada fica pela
 //    metade. Cada passo confere o erro e PARA no primeiro que falhar.
-async function devolverPedidoAoEstoque(pedido_num) {
+// Clique duplo no Devolver: as duas rodadas liam o recebimento ANTES de qualquer uma
+// apagar e as duas estornavam o saldo — estorno em dobro. Agora um por vez (_umaVez) e o
+// estorno so vale para os itens que ESTA rodada apagou de fato (28/12/2026).
+async function devolverPedidoAoEstoque(pedido_num, btn) {
+  return _umaVez('devolver:' + pedido_num, btn,
+    '<span class="spinner-border spinner-border-sm"></span> Devolvendo...',
+    () => _devolverPedidoAoEstoqueExec(pedido_num));
+}
+
+async function _devolverPedidoAoEstoqueExec(pedido_num) {
   // 1. Levanta tudo que esta pendurado no pedido
   const [rLanc, rRasc, rConta, rReceb] = await Promise.all([
     sb.from('lancamentos').select('id,valor,status,vencimento').eq('numero_pedido', pedido_num),
@@ -10704,10 +10719,13 @@ async function devolverPedidoAoEstoque(pedido_num) {
   if (errConta) return falha('remover a conta a pagar', errConta);
 
   // 4. Itens e cabecalho do recebimento
+  const _itensApagados = new Set();   // so estes sao estornados la embaixo
   if (recebs.length) {
     const ids = recebs.map(r => r.id);
-    const { error: errItens } = await sb.from('cmp_recebimento_itens').delete().in('recebimento_id', ids);
+    const { data: _apag, error: errItens } = await sb.from('cmp_recebimento_itens')
+      .delete().in('recebimento_id', ids).select('id');
     if (errItens) return falha('remover os itens do recebimento', errItens);
+    (_apag || []).forEach(x => _itensApagados.add(x.id));
     const { error: errReceb } = await sb.from('cmp_recebimentos').delete().in('id', ids);
     if (errReceb) return falha('remover o recebimento', errReceb);
   }
@@ -10747,6 +10765,8 @@ async function devolverPedidoAoEstoque(pedido_num) {
   if (!cProdutosFT.length) await carregarProdutosFT();
   for (const it of itensReceb) {
     if (!(it.qtd_recebida > 0)) continue;
+    // Outra rodada (outro clique, outro computador) ja apagou e estornou este item.
+    if (!_itensApagados.has(it.id)) continue;
     // O CREDITO do recebimento casa por produto_id E, quando ele vem nulo, por nome.
     // O estorno TEM de usar o MESMO criterio: olhando so o produto_id, um item
     // gravado sem vinculo teria sido creditado no saldo e nao seria estornado — e o
@@ -14003,7 +14023,13 @@ async function marcarSubstituido(id) {
   if (!d || d.status !== 'pendente') return;
   if (!confirm('Marcar esta devolução como SUBSTITUÍDA?')) return;
   const reentrar = confirm('O fornecedor repôs os produtos?\n\nOK = re-entrar os produtos no estoque (+ saldo)\nCancelar = só fechar o acompanhamento (sem mexer no estoque)');
-  await sb.from('cmp_devolucoes').update({ status: 'substituido', data_resolucao: new Date().toISOString().slice(0, 10) }).eq('id', id);
+  // So quem muda o status de 'pendente' mexe no saldo: o 2o clique (ou outra tela
+  // aberta com a lista antiga) nao acha mais pendente e para aqui (28/12/2026).
+  const { data: _mud, error: _eMud } = await sb.from('cmp_devolucoes')
+    .update({ status: 'substituido', data_resolucao: new Date().toISOString().slice(0, 10) })
+    .eq('id', id).eq('status', 'pendente').select('id');
+  if (_eMud) { toast('Erro ao marcar: ' + _eMud.message, 'erro'); return; }
+  if (!_mud?.length) { toast('Esta devolução já foi resolvida. Atualize a tela.', 'erro'); return; }
   if (reentrar) {
     const hoje = new Date().toISOString().slice(0, 10);
     for (const it of (d.itens || [])) {
@@ -14025,7 +14051,12 @@ async function cancelarDevolucao(id) {
   const d = _devRaw.find(x => x.id === id);
   if (!d || d.status !== 'pendente') return;
   if (!confirm('Cancelar esta devolução? O estoque baixado será estornado (devolvido ao saldo).')) return;
-  await sb.from('cmp_devolucoes').update({ status: 'cancelado', data_resolucao: new Date().toISOString().slice(0, 10) }).eq('id', id);
+  // So quem muda o status de 'pendente' estorna: evita estorno em dobro (28/12/2026)
+  const { data: _mud, error: _eMud } = await sb.from('cmp_devolucoes')
+    .update({ status: 'cancelado', data_resolucao: new Date().toISOString().slice(0, 10) })
+    .eq('id', id).eq('status', 'pendente').select('id');
+  if (_eMud) { toast('Erro ao cancelar: ' + _eMud.message, 'erro'); return; }
+  if (!_mud?.length) { toast('Esta devolução já foi resolvida. Atualize a tela.', 'erro'); return; }
   const hoje = new Date().toISOString().slice(0, 10);
   for (const it of (d.itens || [])) {
     if (!it.produto_id) continue;
@@ -19206,7 +19237,7 @@ function _pintarMeta() {
       ? `<div class="alert alert-info py-2 small mb-2"><strong>Pedidos de MP para a Produção:</strong> ${peds.map(p =>
           `${esc(p.num_pedido)} (${_ddmm(p.data)}, ${stx[p.status] || esc(p.status)})`).join(' · ')}</div>`
       : `<div class="alert alert-warning py-2 small mb-2">Esta meta ainda não tem pedido de MP.
-          <button class="btn btn-sm btn-warning ms-2" onclick="metaCriarPedidosMp()">Criar pedidos de MP</button></div>`;
+          <button class="btn btn-sm btn-warning ms-2" onclick="metaCriarPedidosMp(this)">Criar pedidos de MP</button></div>`;
   }
   document.getElementById('meta-avisos').innerHTML = infoPed + infoPdv + avisos.map(a => `<div class="alert alert-warning py-2 small mb-2">${a}</div>`).join('');
 
@@ -19650,7 +19681,13 @@ async function _criarPedidosMp(un, metaId) {
   return criados;
 }
 
-async function metaCriarPedidosMp() {
+// Clique duplo criava os pedidos de MP duas vezes (28/12/2026).
+async function metaCriarPedidosMp(btn) {
+  return _umaVez('meta-mp', btn,
+    '<span class="spinner-border spinner-border-sm"></span> Criando...', () => _metaCriarPedidosMpExec());
+}
+
+async function _metaCriarPedidosMpExec() {
   const D = _metaD;
   if (!D) return;
   const L = D.linhas[_metaUn];
