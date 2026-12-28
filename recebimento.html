@@ -617,6 +617,28 @@ async function _executarFinalizarRegularMob(pedido_num, conta, ref) {
   });
 }
 
+// UM CLIQUE POR VEZ em botao que grava. Toque duplo rodava a mesma rotina duas vezes ao
+// mesmo tempo, e sem nada na tela a pessoa achava que travou e saia no meio. Caso real:
+// #02772 em 23/12/2026 — "Fechar Pedido" tocado 2x (0,3 s), as duas rodadas dispensaram o
+// vinho e atualizaram a conta, a tela foi recarregada antes de criar o card do financeiro
+// e o pedido ficou recebido SEM card na integracao. Agora: o 2o toque e ignorado, o botao
+// mostra que esta trabalhando, e sair da pagina no meio pede confirmacao.
+const _acoesEmVoo = new Set();
+async function _umaVez(chave, btn, textoEspera, fn) {
+  if (_acoesEmVoo.has(chave)) return;
+  _acoesEmVoo.add(chave);
+  const antes = btn ? { html: btn.innerHTML, off: btn.disabled } : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = textoEspera; }
+  try { return await fn(); }
+  finally {
+    _acoesEmVoo.delete(chave);
+    if (btn && btn.isConnected) { btn.innerHTML = antes.html; btn.disabled = antes.off; }
+  }
+}
+window.addEventListener('beforeunload', e => {
+  if (_acoesEmVoo.size) { e.preventDefault(); e.returnValue = ''; }
+});
+
 // "Fechar/Finalizar Pedido" dispensa TODO item que nao foi recebido. Com nada
 // recebido, isso cancela o pedido inteiro e ele some da tela de Recebimento, sem
 // conta nem aviso. Caso real: #02688 (34 itens) fechado no celular as 07:59 de
@@ -648,7 +670,12 @@ async function _fecharSemNadaRecebido(pedido_num) {
   return false;
 }
 
-async function finalizarPedidoRegularMob(pedido_num) {
+async function finalizarPedidoRegularMob(pedido_num, btn) {
+  return _umaVez('fechar:' + pedido_num, btn, '⏳ Fechando... aguarde',
+    () => _finalizarPedidoRegularMobExec(pedido_num));
+}
+
+async function _finalizarPedidoRegularMobExec(pedido_num) {
   if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Fechar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
@@ -670,7 +697,12 @@ async function finalizarPedidoRegularMob(pedido_num) {
   await carregarPedidosPendentes();
 }
 
-async function finalizarPedidoCompExtMob(pedido_num) {
+async function finalizarPedidoCompExtMob(pedido_num, btn) {
+  return _umaVez('fechar:' + pedido_num, btn, '⏳ Finalizando... aguarde',
+    () => _finalizarPedidoCompExtMobExec(pedido_num));
+}
+
+async function _finalizarPedidoCompExtMobExec(pedido_num) {
   if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Finalizar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
@@ -883,11 +915,11 @@ async function carregarPedidosPendentes() {
     const dataBR   = (g.data || '').split('-').reverse().join('/');
     const entregaBR = g.data_entrega ? g.data_entrega.split('-').reverse().join('/') : null;
     const btnFinalizar = !_comReceb.has(g.pedido_num) ? '' : isCompExterna(g.forn)
-      ? `<button onclick="event.stopPropagation();finalizarPedidoCompExtMob('${esc(g.pedido_num)}')"
+      ? `<button onclick="event.stopPropagation();finalizarPedidoCompExtMob('${esc(g.pedido_num)}', this)"
            style="margin-top:8px;width:100%;padding:8px;background:#6f42c1;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;">
            🏁 Finalizar Pedido
          </button>`
-      : `<button onclick="event.stopPropagation();finalizarPedidoRegularMob('${esc(g.pedido_num)}')"
+      : `<button onclick="event.stopPropagation();finalizarPedidoRegularMob('${esc(g.pedido_num)}', this)"
            style="margin-top:8px;width:100%;padding:8px;background:#6c757d;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;">
            🏁 Fechar Pedido
          </button>`;

@@ -10322,7 +10322,7 @@ async function carregarCompras() {
         // Adiantamento enviado — mostra botão Finalizar se houver algum recebimento parcial
         badgeFinanc = `<span class="badge" style="background:#fd7e14">💳 Adiantamento</span>
           <button class="btn btn-sm btn-outline-success py-0 px-2 d-block mt-1"
-            onclick="event.stopPropagation();finalizarPedidoCompExt('${esc(g.pedido_num)}')"
+            onclick="event.stopPropagation();finalizarPedidoCompExt('${esc(g.pedido_num)}', this)"
             title="Finalizar pedido e enviar despesa ao financeiro">
             🏁 Finalizar Pedido
           </button>`;
@@ -10373,7 +10373,7 @@ async function carregarCompras() {
     // cmp_recebimentos (somaRecebMap), senao o botao sumia (#02747, 21/12/2026).
     const btnFecharPedido = (!isCompExt && !g.recebido && (g._temRecebido || g.pedido_num in somaRecebMap))
       ? `<button class="btn btn-sm btn-outline-secondary py-0 px-2 d-block mt-1"
-          onclick="event.stopPropagation();finalizarPedidoRegular('${esc(g.pedido_num)}')"
+          onclick="event.stopPropagation();finalizarPedidoRegular('${esc(g.pedido_num)}', this)"
           title="Fechar pedido — dispensar itens não entregues">🏁 Fechar Pedido</button>`
       : '';
 
@@ -12639,6 +12639,28 @@ async function _executarFinalizarCompExt(pedido_num, conta, ref, unidade_id, nf)
   });
 }
 
+// UM CLIQUE POR VEZ em botao que grava. Toque duplo rodava a mesma rotina duas vezes ao
+// mesmo tempo, e sem nada na tela a pessoa achava que travou e saia no meio. Caso real:
+// #02772 em 23/12/2026 — "Fechar Pedido" tocado 2x (0,3 s), as duas rodadas dispensaram o
+// vinho e atualizaram a conta, a tela foi recarregada antes de criar o card do financeiro
+// e o pedido ficou recebido SEM card na integracao. Agora: o 2o toque e ignorado, o botao
+// mostra que esta trabalhando, e sair da pagina no meio pede confirmacao.
+const _acoesEmVoo = new Set();
+async function _umaVez(chave, btn, textoEspera, fn) {
+  if (_acoesEmVoo.has(chave)) return;
+  _acoesEmVoo.add(chave);
+  const antes = btn ? { html: btn.innerHTML, off: btn.disabled } : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = textoEspera; }
+  try { return await fn(); }
+  finally {
+    _acoesEmVoo.delete(chave);
+    if (btn && btn.isConnected) { btn.innerHTML = antes.html; btn.disabled = antes.off; }
+  }
+}
+window.addEventListener('beforeunload', e => {
+  if (_acoesEmVoo.size) { e.preventDefault(); e.returnValue = ''; }
+});
+
 // "Fechar/Finalizar Pedido" dispensa TODO item que nao foi recebido. Com nada
 // recebido, isso cancela o pedido inteiro e ele some da tela de Recebimento, sem
 // conta nem aviso. Caso real: #02688 (34 itens) fechado no celular as 07:59 de
@@ -12671,7 +12693,12 @@ async function _fecharSemNadaRecebido(pedido_num) {
 }
 
 // Chamado pelo botão "Finalizar Pedido" na Aba Compras
-async function finalizarPedidoCompExt(pedido_num) {
+async function finalizarPedidoCompExt(pedido_num, btn) {
+  return _umaVez('fechar:' + pedido_num, btn, '<span class="spinner-border spinner-border-sm"></span> Finalizando...',
+    () => _finalizarPedidoCompExtExec(pedido_num));
+}
+
+async function _finalizarPedidoCompExtExec(pedido_num) {
   if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Finalizar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
@@ -12737,7 +12764,12 @@ function _rateioProporcional(linhas, total) {
   return out;
 }
 
-async function finalizarPedidoRegular(pedido_num) {
+async function finalizarPedidoRegular(pedido_num, btn) {
+  return _umaVez('fechar:' + pedido_num, btn, '<span class="spinner-border spinner-border-sm"></span> Fechando...',
+    () => _finalizarPedidoRegularExec(pedido_num));
+}
+
+async function _finalizarPedidoRegularExec(pedido_num) {
   if (await _fecharSemNadaRecebido(pedido_num)) return;
   if (!confirm(`Fechar pedido ${pedido_num}?\nItens não entregues serão marcados como dispensados e o total recebido será enviado ao financeiro.`)) return;
 
