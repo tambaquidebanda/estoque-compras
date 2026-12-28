@@ -3349,7 +3349,7 @@ async function carregarMapeamentosInv() {
       if (row.chave === 'adicoes')     _invAdicoes  = row.valor || {};
       if (row.chave === 'padroes')     _invPadroes      = row.valor || {};
       if (row.chave === 'ordem_grupos') _invOrdemGrupos = row.valor || {};
-      if (row.chave === 'estrutura')   { _todasEstruturas = row.valor || {}; _estruturaSnap = JSON.stringify(_todasEstruturas); }
+      if (row.chave === 'estrutura')   { _todasEstruturas = row.valor || {}; _estruturaSnap = JSON.stringify(_todasEstruturas); _addSetoresNovosNosSelects(); }
     });
   }
 
@@ -7128,9 +7128,41 @@ async function _enviarEmergencia() {
 const _PIN_CHAVES = ['CHURRASQUEIRA','COZINHA','BAR','SALAO','ASG','DELIVERY','ESTOQUE','ESTOQUE_BAR',
                      'ESTOQUE CENTRAL','PRODUCAO','ESTOQUE DELIVERY'];
 // Delivery P10: um PIN so (ESTOQUE DELIVERY) para todos os setores dele — ver _pinDoSetorMob no celular.
+// Setor criado em "Gerenciar Setores" no Centro e que nao esta nas listas fixas da tela.
+// As listas de setor (PINs, filtros, Meus Pedidos, emergencia) eram fixas no HTML e o
+// setor novo ficava de fora: CAIXA, criado em 28/12/2026, nao tinha onde cadastrar PIN
+// nem aparecia para ver os pedidos dele. Setor so do P10 usa o PIN do Estoque Delivery.
+function _setoresNovosCentro() {
+  const fixos = new Set([..._SETORES_CENTRO_FIXOS, ..._PIN_CHAVES, 'ESTOQUE DA LOJA']);
+  return Object.keys(_todasEstruturas?.['Centro'] || {}).filter(s => !fixos.has(s)).sort();
+}
+const _rotSetor = s => s.charAt(0) + s.slice(1).toLowerCase();
+function _addSetoresNovosNosSelects() {
+  const novos = _setoresNovosCentro();
+  ['fil-ped-setor', 'fil-meus-setor', 'emerg-setor'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const antesDe = [...sel.options].find(o => o.value === 'ESTOQUE DA LOJA') || null;
+    novos.forEach(s => {
+      if ([...sel.options].some(o => o.value === s)) return;
+      sel.insertBefore(new Option('📦 ' + _rotSetor(s), s), antesDe);
+    });
+  });
+}
+
 async function abrirConfigurarPins() {
   const { data } = await sb.from('inv_configuracoes').select('valor').eq('chave','pins').single();
   const pinsAtual = data?.valor || {};
+  if (!Object.keys(_todasEstruturas || {}).length) {
+    const { data: e } = await sb.from('inv_configuracoes').select('valor').eq('chave', 'estrutura').maybeSingle();
+    if (e?.valor) _todasEstruturas = e.valor;
+  }
+  const box = document.getElementById('pins-setores-novos');
+  if (box) box.innerHTML = _setoresNovosCentro().map(s => `
+    <div class="col-6">
+      <label class="form-label fw-semibold small">📦 ${esc(_rotSetor(s))}</label>
+      <input type="text" class="form-control" id="pin-${esc(s.replace(/ /g, '_'))}" maxlength="4" placeholder="—" inputmode="numeric" value="${esc(pinsAtual[s] || '')}">
+    </div>`).join('');
   _PIN_CHAVES.forEach(s => {
     const el = document.getElementById(`pin-${s.replace(/ /g, '_')}`);
     if (el) el.value = pinsAtual[s] || '';
@@ -7164,8 +7196,13 @@ async function _salvarSenhaLiberacao() {
 
 async function salvarPins() {
   if (!await _salvarSenhaLiberacao()) return;
+  // Comeca com os PINs gravados que NAO tem campo nesta tela (ex.: setor novo quando a
+  // estrutura nao carregou): antes o objeto era regravado inteiro e eles sumiam.
+  const chavesTela = [..._PIN_CHAVES, ..._setoresNovosCentro()];
+  const { data: _pa } = await sb.from('inv_configuracoes').select('valor').eq('chave', 'pins').maybeSingle();
   const pins = {};
-  _PIN_CHAVES.forEach(s => {
+  Object.entries(_pa?.valor || {}).forEach(([k, v]) => { if (!chavesTela.includes(k)) pins[k] = v; });
+  chavesTela.forEach(s => {
     const val = document.getElementById(`pin-${s.replace(/ /g, '_')}`)?.value?.trim();
     if (val) pins[s] = val;
   });
@@ -11243,7 +11280,7 @@ async function _renomearProdutoNaEstrutura(nomeAntigo, nomeNovo) {
     const { data } = await sb.from('inv_configuracoes').select('chave,valor')
       .in('chave', ['estrutura', 'adicoes', 'mapeamentos', 'padroes']);
     (data || []).forEach(row => {
-      if (row.chave === 'estrutura')   { _todasEstruturas = row.valor || {}; _estruturaSnap = JSON.stringify(_todasEstruturas); }
+      if (row.chave === 'estrutura')   { _todasEstruturas = row.valor || {}; _estruturaSnap = JSON.stringify(_todasEstruturas); _addSetoresNovosNosSelects(); }
       if (row.chave === 'adicoes')     _invAdicoes      = row.valor || {};
       if (row.chave === 'mapeamentos') _invMapeamentos  = row.valor || {};
       if (row.chave === 'padroes')     _invPadroes      = row.valor || {};

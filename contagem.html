@@ -1374,7 +1374,7 @@ async function carregarMapeamentos() {
       if (row.chave === 'pins')        _pins            = row.valor || {};
       if (row.chave === 'adicoes')     _invAdicoes      = row.valor || {};
       if (row.chave === 'padroes')     _padroes         = row.valor || {};
-      if (row.chave === 'estrutura')    _todasEstruturasMob = row.valor || {};
+      if (row.chave === 'estrutura')    { _todasEstruturasMob = row.valor || {}; _addSetoresNovosMob(); }
       if (row.chave === 'ordem_grupos') _ordemGruposMob     = row.valor || {};
     });
   }
@@ -1655,6 +1655,23 @@ function _pinDoSetorMob(setor) {
 // COZINHA dele tem o mesmo nome da do Centro. A unidade escolhida ali decide a lista de
 // setores, os pedidos e o PIN (P10 = PIN do Estoque Delivery). O setor liberado fica guardado
 // por unidade: o PIN da Cozinha do Centro nao abre a Cozinha do P10, e vice-versa.
+// Setor criado em "Gerenciar Setores" no Centro (ex.: CAIXA, 28/12/2026): as listas de
+// setor do Meus Pedidos e do filtro do Estoque eram fixas no HTML e ele nao aparecia.
+// O PIN dele vem de _pins[setor] (cadastrado na tela de PINs do computador).
+function _addSetoresNovosMob() {
+  const fixos = new Set([..._SETORES_CENTRO_FIXOS_MOB, 'ESTOQUE DA LOJA']);
+  const novos = Object.keys(_todasEstruturasMob?.['Centro'] || {}).filter(s => !fixos.has(s)).sort();
+  const sels = [document.getElementById('fil-ped-setor')];
+  if (_unidadeMeus() !== 'Delivery P10') sels.push(document.getElementById('fil-meus-setor'));
+  sels.forEach(sel => {
+    if (!sel) return;
+    const antesDe = [...sel.options].find(o => o.value === 'ESTOQUE DA LOJA') || null;
+    novos.forEach(s => {
+      if ([...sel.options].some(o => o.value === s)) return;
+      sel.insertBefore(new Option(s, s), antesDe);
+    });
+  });
+}
 const _SETORES_P10_PED_MOB = ['BEBIDAS', 'COZINHA', 'SOBREMESAS', 'DESCARTAVEL', 'CHURRASQUEIRA', 'MATERIAL DE LIMPEZA'];
 let _setoresCentroMeusHtml = null;
 function _unidadeMeus() { return document.getElementById('fil-meus-local')?.value || 'Centro'; }
@@ -1670,6 +1687,7 @@ function _trocarUnidadeMeusMob() {
       (est.length ? est : _SETORES_P10_PED_MOB).map(x => `<option>${esc(x)}</option>`).join('');
   } else {
     sel.innerHTML = _setoresCentroMeusHtml;
+    _addSetoresNovosMob();
   }
   sel.value = [...sel.options].some(o => o.value === atual) ? atual : '';
   carregarMeusPedidos();
