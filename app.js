@@ -3795,20 +3795,21 @@ async function _excluirProdGlobal(nome) {
   toast(`"${nome}" excluído da contagem.`, 'ok');
 }
 
-// QUANTIDADE COM DUAS CASAS (04/11/2026): no que se digita, no que se grava e no que se
+// QUANTIDADE COM TRES CASAS (eram duas de 04/11 a 28/12/2026; o Wagner pediu 3 para a
+// contagem — 0,125 kg). Nomes _q2/_lim2 ficaram por historico. Vale no que se digita, no que se grava e no que se
 // mostra. A tela de Saldo mostrava 0.42000000000000004 (resto de conta com ponto
 // flutuante) e cada tela formatava de um jeito (2.58, 0,420, 0,575). Os campos de
 // quantidade da contagem e do pedido interno levam a classe q2: ao digitar a 3a casa,
-// ela some. parseQtd arredonda em 2 casas o que vai para o banco.
-function _q2(v) { const n = Number(v); return Number.isFinite(n) ? Math.round((n + Math.sign(n) * 1e-9) * 100) / 100 : 0; }
+// ela some (agora a 4a). parseQtd arredonda em 3 casas o que vai para o banco.
+function _q2(v) { const n = Number(v); return Number.isFinite(n) ? Math.round((n + Math.sign(n) * 1e-9) * 1000) / 1000 : 0; }
 function parseQtd(v) { return _q2(parseFloat(String(v ?? '').replace(',', '.')) || 0); }
 function _fmtQtd(v) {
   if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '—';
-  return _q2(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  return _q2(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 }
 function _lim2(el) {
-  const m = String(el.value ?? '').match(/^(-?\d*)([.,])(\d{3,})$/);
-  if (m) el.value = m[1] + m[2] + m[3].slice(0, 2);
+  const m = String(el.value ?? '').match(/^(-?\d*)([.,])(\d{4,})$/);
+  if (m) el.value = m[1] + m[2] + m[3].slice(0, 3);
 }
 document.addEventListener('input', e => { if (e.target?.classList?.contains('q2')) _lim2(e.target); }, true);
 
@@ -5191,7 +5192,7 @@ async function _conferirQtdPedido(itens, setor, etapa) {
       if (v > 0) (hist[l.produto_id] = hist[l.produto_id] || []).push(v);
     }));
     const mediana = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-    const fmt = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    const fmt = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 
     const avisos = [];
     alvo.forEach(i => {
@@ -6028,7 +6029,7 @@ async function _planoConfirmacao(pedidoId, itens) {
     _contouDepois(origem, pids, ped.liberado_em, null),
     destino ? _contouDepois(destino, pids, ped.liberado_em, ped) : new Set(),
   ]);
-  const fmt = v => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const fmt = v => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
   const movs = [], data = hojeLocal();
   for (const it of itens) {
     if (!it.produto_id) continue;
@@ -6456,7 +6457,7 @@ async function _transfDecidirContados(ped, itens, qtds, lugar, nomeLugar) {
   if (r.erro) return { erro: r.erro };
   const marcados = itens.filter(it => (qtds[it.id] ?? 0) > 0 && r.contados[it.produto_id]);
   if (!marcados.length) return { pular: new Set(), somados: new Set() };
-  const q = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const q = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
   const lista = marcados.map(it => {
     const m = r.contados[it.produto_id];
     return `<li><b>${esc(it.nome || '')}</b> ${q(qtds[it.id])} · ${m.tipo === 'ajuste' ? 'ajustado' : 'contado'} ${esc(_horaManaus(m.criado_em))}${m.responsavel ? ' por ' + esc(m.responsavel) : ''}</li>`;
